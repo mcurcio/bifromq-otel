@@ -38,6 +38,7 @@ broker=otel-livetest-bifromq
 tools=otel-livetest-mqtt
 sub=otel-livetest-sub
 stalled=otel-livetest-stalled
+load=otel-livetest-load
 tmp_volume=otel-livetest-tmp
 namespace=livetest
 group=mqtt.mcurcio.github.io
@@ -165,6 +166,11 @@ stall() {
       { printf 'GET /metrics HTTP/1.1\r\nHost: x\r\nX: '; sleep 60; } | nc $broker $page_port &
     done
     wait" >/dev/null
+}
+# page_load <command...>: PageLoad.java against the broker, from its own container.
+page_load() {
+  docker run --rm --name "$load" --network "$net" -v "$here/PageLoad.java:/PageLoad.java:ro" \
+    -v "$work/load-names:/load-names:ro" "$jdk_image" java /PageLoad.java "$broker" "$page_port" "$@" 2>&1 || true
 }
 page_answers() { has "$(page)" '^bifromq_published_messages_total\{'; }
 
@@ -361,6 +367,25 @@ create_login canary publish,subscribe 'canary/#'
 create_login writer publish,subscribe 'w/#'
 create_login reader subscribe 'w/#'
 log "logins: $(kc -n "$namespace" get mqttlogins -o name | tr '\n' ' ')"
+# One login more than a metric's series limit (2000), with the longest names an MqttLogin may have, for
+# a big page. Made in one call, as one list.
+python3 - "$work/load-names" "$group" "$namespace" >"$work/logins/load.json" <<'PY'
+import hashlib, json, sys
+
+path, group, namespace = sys.argv[1:]
+names = ["load-%04d-%s" % (i, "x" * 118) for i in range(2001)]
+with open(path, "w") as out:
+    out.write("\n".join(names) + "\n")
+items = [{
+    "apiVersion": group + "/v2", "kind": "MqttLogin",
+    "metadata": {"name": name, "namespace": namespace},
+    "spec": {"clientId": name, "passwordHash": "sha256:" + hashlib.sha256(("pw-" + name).encode()).hexdigest(),
+             "acl": [{"filter": "load/#", "actions": ["publish"], "effect": "allow"}]},
+} for name in names]
+json.dump({"apiVersion": "v1", "kind": "List", "items": items}, sys.stdout)
+PY
+kc create -f /livetest-logins/load.json >/dev/null
+log "and $(wc -l <"$work/load-names" | tr -d ' ') logins with long names, for the page's load"
 docker run -d --name "$tools" --network "$net" --entrypoint sleep "$mqtt_image" infinity >/dev/null
 
 # ---------------------------------------------------------------- A. baseline: bifromq-k8s only
@@ -436,6 +461,19 @@ heap_used_b=$(used_mb heap "$heap_b")
 meta_used_b=$(used_mb metaspace "$heap_b")
 plugins_used_b=$(used_mb plugins "$heap_b")
 check "B: heap and metaspace measured" all_set "$heap_used_b" "$meta_used_b" "$plugins_used_b"
+# Clients that mean harm, on the biggest page: last, because the measurements above are for a few series.
+filled=$(page_load publish /load-names)
+series=$(page | grep -c '^bifromq_published_messages_total{' || true)
+evidence <<<"$filled; series on the page: $series; its size: $(page | wc -c | tr -d ' ') bytes"
+check "B: the page holds its limit of series" same "$series" 2000
+hung_up=$(page_load hang-up 600)
+evidence <<<"$hung_up"
+check "B: 600 clients that ask for the page and hang up were served, and the broker still runs" \
+  bash -c "[ '$hung_up' = 'hung-up=600 of 600' ] && [ \"\$(docker inspect -f '{{.State.Running}}' $broker)\" = true ]"
+read_load=$(page_load read 16 20 canary)
+evidence <<<"$read_load"
+check "B: no login is refused while 16 clients read the page in a loop" has "$read_load" ' accepted=[1-9][0-9]* refused=0$'
+evidence <<<"$(measure)"
 save_logs B
 
 # ---------------------------------------------------------------- C. failed start

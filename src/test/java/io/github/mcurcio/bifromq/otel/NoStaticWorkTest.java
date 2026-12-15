@@ -34,6 +34,9 @@ class NoStaticWorkTest {
         MeterInstruments.class,
         InertInstruments.class,
         OtelSdk.class,
+        MetricsPage.class,
+        Class.forName(MetricsPage.class.getName() + "$Format"),
+        Class.forName(MetricsPage.class.getName() + "$Answer"),
         PageExecutor.class,
         Class.forName(PageExecutor.class.getName() + "$Request"));
   }

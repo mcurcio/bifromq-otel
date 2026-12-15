@@ -12,12 +12,20 @@
   "rangeStrategy": "pin",
   "packageRules": [
     {
-      "description": "The jar bundles the OpenTelemetry libraries, so their updates ship as a patch release (build(deps), see .releaserc.json). Every other Maven dependency is supplied by the broker or used only to build and test.",
+      "description": "A Maven dependency the jar does not bundle is supplied by the broker or used only to build and test, so its update releases nothing. Said here because config:recommended gives such updates fix(deps), a patch release.",
+      "matchManagers": [
+        "maven"
+      ],
+      "semanticCommitType": "chore"
+    },
+    {
+      "description": "The jar bundles the OpenTelemetry and Prometheus client libraries, so their updates ship as a patch release (build(deps), see .releaserc.json).",
       "matchManagers": [
         "maven"
       ],
       "matchPackageNames": [
-        "io.opentelemetry:**"
+        "io.opentelemetry:**",
+        "io.prometheus:**"
       ],
       "semanticCommitType": "build"
     },
@@ -39,9 +47,10 @@
       "groupName": "BifroMQ"
     },
     {
-      "description": "The OpenTelemetry stable and alpha BOMs are released together and must match.",
+      "description": "The OpenTelemetry stable and alpha BOMs are released together and must match; its Prometheus exporter uses the Prometheus client.",
       "matchPackageNames": [
-        "io.opentelemetry:**"
+        "io.opentelemetry:**",
+        "io.prometheus:**"
       ],
       "groupName": "OpenTelemetry"
     }

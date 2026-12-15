@@ -19,12 +19,13 @@ Package `io.github.mcurcio.bifromq.otel`:
 | `ActivityInstruments` | what the listener records into: an interface, one method per instrument | nothing |
 | `MeterInstruments` | the series: every name, unit, description, attribute and value limit | OpenTelemetry API |
 | `InertInstruments` | records nothing; loads no OpenTelemetry class | nothing |
-| `OtelSdk` | the adapter to the OpenTelemetry SDK: settings, exporter, close | OpenTelemetry SDK, `PageExecutor` |
+| `OtelSdk` | the adapter to the OpenTelemetry SDK: settings, exporter, close | OpenTelemetry SDK, `MetricsPage`, `PageExecutor` |
+| `MetricsPage` | serves the Prometheus page: shared answers, written in small pieces | OpenTelemetry's Prometheus reader, the Prometheus client's writers, `PageExecutor`, the JDK's HTTP server |
 | `PageExecutor` | the Prometheus page's threads, with a deadline on every request | the JDK |
 
 Dependencies point one way: entry, context, then the SDK adapter and the instruments. The listener
 sees only the context and the instruments interface, so it cannot tell whether the plugin records.
-Only `OtelSdk` and `MeterInstruments` import `io.opentelemetry`.
+Only `OtelSdk`, `MetricsPage` and `MeterInstruments` import `io.opentelemetry`.
 
 ## What must stay true
 
@@ -54,8 +55,14 @@ which no `catch` can prevent.
 
 **A client of the page cannot hold it for good, or write to the broker's output.** `PageExecutor` closes a
 connection whose request is not done 10 s after it arrived, time in the queue included. `OtelSdk` turns
-off two library loggers: the page's, which logs a stack trace for each client that hangs up, and the
-SDK's, which logs on the broker's thread once the series limit is reached.
+off the SDK's logger that would write on the broker's thread once the series limit is reached.
+
+**A client of the page cannot use up the heap.** The broker refuses new logins when its heap is 90% full,
+and aborts when it runs out, so both of these matter. `MetricsPage` builds an answer at most once a second
+for each format (three, each with and without gzip) and shares it, so requests in a loop make almost no
+garbage. It writes an answer in 4 KB pieces and lets a failed write reach the JDK's server. In one piece,
+that server would keep a buffer of twice the answer with the connection; not told of the failure, it
+would keep the connection for 10 minutes.
 
 **`OtelSdk.close` returns within 5 s**, whatever the exporter is doing. The SDK's own `shutdown()` blocks
 while it flushes, so it runs on a daemon thread and close waits for that thread with a limit.
@@ -67,8 +74,9 @@ and `OtelSdk.forced()` above it, and they are the only places where the plugin d
 OpenTelemetry's own defaults. `OTEL_SDK_DISABLED=true` is OpenTelemetry's own switch: its SDK then records
 nothing and opens no port, and the plugin has no branch for it.
 
-The page is OpenTelemetry's own Prometheus exporter. Autoconfigure has no setting for its threads, so
-`OtelSdk` rebuilds it with the same settings on a `PageExecutor` while the plugin starts.
+Autoconfigure starts OpenTelemetry's own Prometheus page, which checks the settings. While the plugin
+starts, `OtelSdk` stops that page and puts a `MetricsPage` on the same address. The content is still
+OpenTelemetry's: its reader collects and converts the metrics, and the Prometheus client writes them.
 
 ## The jar and the image
 
@@ -87,7 +95,9 @@ The page is OpenTelemetry's own Prometheus exporter. Autoconfigure has no settin
 |---|---|
 | the event mapping; `report` never throws and logs once | `ActivityListenerTest` |
 | name, unit, attributes and length limit of the series | `MeterInstrumentsTest` |
-| settings and their precedence; the page; the series limit; quiet loggers; close and its limit | `OtelSdkTest`, with the real autoconfiguration and exporters |
+| settings and their precedence; the series limit and its quiet logger; close and its limit | `OtelSdkTest`, with the real autoconfiguration and exporters |
+| the page's formats; shared answers; clients that hang up leave nothing on the heap | `MetricsPageTest` |
+| no login is refused, and the broker does not run out of heap, under load on the page | `livetest/run.sh` |
 | a stalled client loses its connection and the page answers | `PageExecutorTest`; `livetest/run.sh` on the real page |
 | a bad setting leaves the plugin inert, with the reason in the log line | `OtelContextTest` |
 | no static work | `NoStaticWorkTest` |
@@ -101,9 +111,11 @@ The page is OpenTelemetry's own Prometheus exporter. Autoconfigure has no settin
   that, at the price of a page that nothing outside the broker's container can read.
 - Someone who can reach the page can still keep it busy by sending stalled requests without pause.
 - An attribute value past the limit is hashed on the broker's thread, once per event.
-- The page builds each answer in new memory. The exporter's default reuses one buffer but allows only its
-  own single thread.
+- The plugin serves the page itself, so it has `/metrics` only: not the standard page's landing page,
+  `/-/healthy`, or `name[]` and `debug` parameters.
+- The latest answer in each format stays in memory until the next request after its second is up.
 - OTLP over gRPC is not supported: its sender would bring okhttp and Kotlin into the broker.
-- The Prometheus exporter is published as `-alpha`; Renovate moves it together with the stable libraries.
+- The Prometheus exporter is published as `-alpha`; Renovate moves it together with the stable libraries
+  and the Prometheus client.
 - Other failures inside the SDK, such as an OTLP export that fails, are logged by the SDK through
   `java.util.logging`, not slf4j.

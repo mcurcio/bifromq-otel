@@ -112,7 +112,9 @@ scrape_configs:
 Each broker counts only what it handled, and from zero after a restart. In a cluster, scrape every
 broker and add them up: `sum by (user) (rate(bifromq_published_messages_total[5m]))`.
 
-A request gets 10 s, then the page closes its connection.
+The page answers in the text, OpenMetrics and protobuf formats, with gzip on request, always with every
+metric. An answer is at most a second old: requests that come faster share one. A request gets 10 s, then
+the page closes its connection.
 
 ### The series limit
 
@@ -141,9 +143,10 @@ In `sum by (user)` the overflow shows as an empty user, as does a login without 
   answer in that time costs the last numbers, not a longer stop.
 - Memory is bounded by [the series limit](#the-series-limit) and the 256-character limit on each label
   value. The plugin shares the broker's memory, and the official start script ends the broker when the
-  heap runs out, so leave room, above all if you raise the series limit. With a handful of series, the
-  live test measured its classes at 2 MB of metaspace, and 0 to 4 MB more heap after a full garbage
-  collection.
+  heap runs out, so leave room, above all if you raise the series limit. What the page's clients do adds
+  little: requests share their answers, and a connection that ends gives back its memory at once. With a
+  handful of series, the live test measured its classes at 2 MB of metaspace, and 2 to 8 MB more heap
+  after a full garbage collection.
 - The page's connections count against the broker's open-file limit. With a low one (1024, say), someone
   who opens hundreds of connections to the page can keep MQTT clients from connecting. The official image
   in Docker normally runs with a far higher limit; elsewhere, check `ulimit -n`.
@@ -154,7 +157,8 @@ In `sum by (user)` the overflow shows as an empty user, as does a login without 
 The page has no login and no encryption. Anyone who can reach its port can read the tenant and user id
 of every login that published, and how much. They can also keep the page busy: a stalled request is cut
 off after 10 s, but someone who keeps sending them can still keep Prometheus from reading the page.
-Logins and delivery carry on.
+Logins carry on: in the live test none is refused while 16 clients read a full page in a loop. Reading in
+a loop still costs processor time and network.
 
 `0.0.0.0` makes the page answer on every interface of the broker's host or pod, so let only your
 Prometheus reach the port (a firewall, a Kubernetes NetworkPolicy, or a port you do not publish), or set

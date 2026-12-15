@@ -26,6 +26,7 @@ Needs Docker Engine 28 or later (image mounts), `python3`, `curl` and `awk` on t
 | `otel-livetest-bifromq` | `apache/bifromq:4.0.1-incubating`, unmodified | one broker |
 | `otel-livetest-k3s` | `rancher/k3s` | the Kubernetes API the logins come from |
 | `otel-livetest-mqtt`, `otel-livetest-sub`, `otel-livetest-stalled` | `eclipse-mosquitto` | MQTT clients, the reader of the page, and clients that stall on it |
+| `otel-livetest-load` | `eclipse-temurin` (JDK) | `PageLoad.java`: clients that load the page, and the logins meanwhile |
 | a short-lived one | `eclipse-temurin` (JDK) | `jcmd`, to measure the broker's memory |
 
 Logins need an auth provider. The test uses
@@ -46,7 +47,9 @@ before it can route a subscription. The test waits only on the answer that means
 - **B, with it, no settings**: the broker loads exactly the two plugins and one event collector; logins
   and delivery as in A; three publishes raise that login's counter by exactly 3 on the page, read from
   another container. Ten clients that each send half a request to the page and stop hold it for about
-  10 s, then it answers again; logins work meanwhile.
+  10 s, then it answers again; logins work meanwhile. Last, 2001 logins with long names fill the series
+  limit. Then 600 clients ask for the page and reset the connection, and 16 read it in a loop for 20 s:
+  the broker must survive the first (its heap is 512 MB) and refuse no login during the second.
 - **C, with a port that is not a number**: the plugin fails at start. It logs one ERROR line that names
   the setting; the broker keeps running; logins and delivery as in A; nothing serves the page. That
   last check passes only if the same client could read the page in run B.
@@ -54,7 +57,7 @@ before it can route a subscription. The test waits only on the answer that means
 ## Reading the memory numbers
 
 The `MEASURE` lines give memory used in runs A and B after a full garbage collection (in B, after the
-page has been read), and the difference, which is the plugin's cost with a handful of series. They are
+page has been read and before it is loaded), and the difference, which is the plugin's cost with a handful of series. They are
 recorded, not judged.
 
 | Line | What it is | How steady |

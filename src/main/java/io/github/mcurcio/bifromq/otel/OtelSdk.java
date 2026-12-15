@@ -2,14 +2,15 @@ package io.github.mcurcio.bifromq.otel;
 
 import io.opentelemetry.api.metrics.Meter;
 import io.opentelemetry.exporter.prometheus.PrometheusHttpServer;
-import io.opentelemetry.exporter.prometheus.PrometheusHttpServerBuilder;
 import io.opentelemetry.sdk.OpenTelemetrySdk;
 import io.opentelemetry.sdk.autoconfigure.AutoConfiguredOpenTelemetrySdk;
-import io.opentelemetry.sdk.common.export.MemoryMode;
+import io.opentelemetry.sdk.autoconfigure.spi.ConfigProperties;
 import io.opentelemetry.sdk.metrics.export.MetricReader;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.InetSocketAddress;
 import java.time.Duration;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -45,8 +46,8 @@ import java.util.logging.Logger;
  * shutdown hook, and loads its exporters through ServiceLoader on {@code serviceClassLoader} only.
  * No resource detector that calls the network is bundled.
  *
- * <p>The Prometheus page is OpenTelemetry's own, with the plugin's threads under it ({@link
- * #withDeadline}), so a client that stalls cannot hold it.
+ * <p>The Prometheus page is served by {@link MetricsPage} in place of OpenTelemetry's own, so its
+ * clients can neither hold it nor use up the broker's heap.
  */
 final class OtelSdk implements AutoCloseable {
 
@@ -65,11 +66,11 @@ final class OtelSdk implements AutoCloseable {
   private final OpenTelemetrySdk sdk;
   private final Meter meter;
 
-  /** The loggers {@link #quiet()} turned off; held because the JDK forgets a logger nobody holds. */
-  private final List<Logger> silenced;
+  /** The logger {@link #quiet()} turned off; held because the JDK forgets a logger nobody holds. */
+  private final Logger silenced;
   private final AtomicBoolean closed = new AtomicBoolean();
 
-  private OtelSdk(OpenTelemetrySdk sdk, Meter meter, List<Logger> silenced) {
+  private OtelSdk(OpenTelemetrySdk sdk, Meter meter, Logger silenced) {
     this.sdk = sdk;
     this.meter = meter;
     this.silenced = silenced;
@@ -93,14 +94,14 @@ final class OtelSdk implements AutoCloseable {
   static OtelSdk open(ClassLoader serviceClassLoader, String scopeVersion, Map<String, String> overrides) {
     Map<String, String> applied = new HashMap<>(forced());
     applied.putAll(overrides);
-    List<Logger> silenced = quiet();
+    Logger silenced = quiet();
     // build() closes whatever it had started when it throws (autoconfigure's own contract).
     OpenTelemetrySdk sdk = AutoConfiguredOpenTelemetrySdk.builder()
         .setServiceClassLoader(serviceClassLoader)
         .disableShutdownHook()
         .addPropertiesSupplier(OtelSdk::defaults)
         .addPropertiesCustomizer(config -> applied)
-        .addMetricReaderCustomizer((reader, config) -> withDeadline(reader))
+        .addMetricReaderCustomizer((reader, config) -> servedByPlugin(reader, config))
         .build()
         .getOpenTelemetrySdk();
     try {
@@ -116,41 +117,36 @@ final class OtelSdk implements AutoCloseable {
   }
 
   /**
-   * The Prometheus page, rebuilt with the same settings on {@link PageExecutor}'s threads; any other
-   * reader as it is. Autoconfigure has no setting for the page's executor and hands the page over
-   * already serving, so that one is stopped first and the new one binds the same port.
+   * The Prometheus page as {@link MetricsPage} serves it; any other reader as it is. Autoconfigure
+   * hands its own page over already serving, so that one, which has checked the settings, is stopped
+   * first and the new one binds the same address.
    */
-  private static MetricReader withDeadline(MetricReader reader) {
+  private static MetricReader servedByPlugin(MetricReader reader, ConfigProperties config) {
     if (!(reader instanceof PrometheusHttpServer)) {
       return reader;
     }
-    PrometheusHttpServer page = (PrometheusHttpServer) reader;
-    PrometheusHttpServerBuilder sameSettings = page.toBuilder();
-    page.shutdown().join(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-    PageExecutor threads = new PageExecutor(PAGE_THREADS, Duration.ofSeconds(PAGE_DEADLINE_SECONDS));
+    reader.shutdown().join(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+    InetSocketAddress address = new InetSocketAddress(
+        config.getString("otel.exporter.prometheus.host"), config.getInt("otel.exporter.prometheus.port"));
     try {
-      // The default memory mode reuses one buffer, so it allows no executor but its own single thread.
-      return sameSettings.setMemoryMode(MemoryMode.IMMUTABLE_DATA).setExecutor(threads).build();
-    } catch (Throwable t) {
-      threads.shutdownNow();
-      throw t;
+      return new MetricsPage(
+          reader, address, new PageExecutor(PAGE_THREADS, Duration.ofSeconds(PAGE_DEADLINE_SECONDS)));
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
     }
   }
 
   /**
-   * Turns off the two library loggers that a client could make write to the broker's output: the
-   * page's, which logs a stack trace for every answer its client did not wait for, and the SDK's,
-   * which logs on the broker's delivery thread once the series limit is reached. Neither hides a
-   * fault: a failed scrape reaches the scraper, and the limit shows as the overflow series. The
-   * names are literals because neither class is on the compile path as public API; the shade plugin
-   * relocates them with the classes (scripts/smoke.sh checks it).
+   * Turns off the one library logger that a client could make write to the broker's output: the SDK's,
+   * which logs on the broker's delivery thread once the series limit is reached. It hides no fault: the
+   * limit shows as the overflow series. The name is a literal because the class is not on the compile
+   * path as public API; the shade plugin relocates it with the class (scripts/smoke.sh checks it).
    */
-  private static List<Logger> quiet() {
-    List<Logger> loggers = List.of(
-        Logger.getLogger("io.prometheus.metrics.exporter.httpserver.HttpExchangeAdapter"),
-        Logger.getLogger("io.opentelemetry.sdk.metrics.internal.state.DefaultSynchronousMetricStorage"));
-    loggers.forEach(logger -> logger.setLevel(Level.OFF));
-    return loggers;
+  private static Logger quiet() {
+    Logger logger =
+        Logger.getLogger("io.opentelemetry.sdk.metrics.internal.state.DefaultSynchronousMetricStorage");
+    logger.setLevel(Level.OFF);
+    return logger;
   }
 
   /** The plugin's defaults, below the environment ({@code otel.*} names). */
@@ -158,6 +154,7 @@ final class OtelSdk implements AutoCloseable {
     return Map.of(
         "otel.metrics.exporter", "prometheus",
         "otel.exporter.prometheus.host", "0.0.0.0",
+        "otel.exporter.prometheus.port", "9464",
         "otel.exporter.otlp.protocol", "http/protobuf",
         "otel.service.name", "bifromq");
   }

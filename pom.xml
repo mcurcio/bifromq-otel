@@ -67,6 +67,8 @@
     <protobuf.version>4.36.2</protobuf.version>
     <opentelemetry.version>1.69.0</opentelemetry.version>
     <opentelemetry-alpha.version>1.69.0-alpha</opentelemetry-alpha.version>
+    <!-- The Prometheus client the OpenTelemetry exporter of that version is built with. -->
+    <prometheus.version>1.8.0</prometheus.version>
     <junit.version>6.1.3</junit.version>
     <surefire.version>3.6.1</surefire.version>
 
@@ -86,6 +88,14 @@
         <groupId>io.opentelemetry</groupId>
         <artifactId>opentelemetry-bom-alpha</artifactId>
         <version>${opentelemetry-alpha.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <!-- Every Prometheus client library at one version, the exporter's own included. -->
+      <dependency>
+        <groupId>io.prometheus</groupId>
+        <artifactId>prometheus-metrics-bom</artifactId>
+        <version>${prometheus.version}</version>
         <type>pom</type>
         <scope>import</scope>
       </dependency>
@@ -153,11 +163,20 @@
       <groupId>io.opentelemetry</groupId>
       <artifactId>opentelemetry-sdk-extension-autoconfigure</artifactId>
     </dependency>
-    <!-- OTEL_METRICS_EXPORTER=prometheus (this plugin's default): a page served on the
-         exporter's own thread (com.sun.net.httpserver, no extra libraries). -->
+    <!-- OTEL_METRICS_EXPORTER=prometheus (this plugin's default): collects and converts the metrics
+         for the page, which MetricsPage serves (com.sun.net.httpserver, no extra libraries). -->
     <dependency>
       <groupId>io.opentelemetry</groupId>
       <artifactId>opentelemetry-exporter-prometheus</artifactId>
+    </dependency>
+    <!-- Writes them in the page's formats. The exporter brings these two along, but at runtime scope. -->
+    <dependency>
+      <groupId>io.prometheus</groupId>
+      <artifactId>prometheus-metrics-exposition-textformats</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.prometheus</groupId>
+      <artifactId>prometheus-metrics-model</artifactId>
     </dependency>
     <!-- OTEL_METRICS_EXPORTER=otlp: over the JDK's own HTTP client (http/protobuf), so no okhttp
          and no Kotlin runtime in the broker's JVM. -->

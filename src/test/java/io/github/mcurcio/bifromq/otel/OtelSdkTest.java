@@ -10,8 +10,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
-import java.net.Socket;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
@@ -130,24 +128,6 @@ class OtelSdkTest {
       assertTrue(!overflow.get(0).contains("tenant=") && !overflow.get(0).contains("user="), overflow.get(0));
       double total = series.stream().mapToDouble(l -> Double.parseDouble(l.substring(l.lastIndexOf(' ')))).sum();
       assertEquals(200, total, "no message is lost");
-    }
-  }
-
-  @Test
-  void aScraperThatHangsUpIsNotLogged() throws Exception {
-    int port = Ports.free();
-    try (OtelSdk sdk = open(Ports.page(port))) {
-      MeterInstruments.create(sdk.meter()).published("tenant-a", "alice", 3);
-      assertEquals(List.of(), loggedDuring("io.prometheus", () -> {
-        for (int i = 0; i < 20; i++) {
-          Socket socket = new Socket(Ports.HOST, port);
-          socket.getOutputStream().write("GET /metrics HTTP/1.1\r\nHost: x\r\n\r\n".getBytes(StandardCharsets.UTF_8));
-          socket.setSoLinger(true, 0); // close() sends a reset
-          socket.close();
-        }
-        // Served after them, or beside the last few.
-        assertNotNull(Ports.scrape(port));
-      }));
     }
   }
 
