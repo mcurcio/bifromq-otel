@@ -1,0 +1,225 @@
+# Checks on every pull request and every push to main. On a push to main that passes them, the release job runs
+# semantic-release (.releaserc.json): Conventional Commit types decide the version, the tag holds it, and the release
+# notes go on the GitHub Release. The release commits nothing back to main (changes to main land only by reviewed pull
+# request), so the tag points at the tested commit itself. The release assets (the jar and SHA256SUMS)
+# are built by scripts/release-build.sh during the release, and the release's image holds that same jar.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# Exact tool versions, one place each. Actions are pinned by full commit sha (tag in the comment).
+env:
+  ACTIONLINT_VERSION: v1.7.12
+  IMAGE_NAME: bifromq-otel
+
+jobs:
+  # The image build runs every unit test (mvn verify in the Dockerfile's build stage); smoke.sh checks the image's
+  # contents; the release build runs as semantic-release will run it, with a made-up version, so a broken release
+  # build fails on the pull request, not on main.
+  build:
+    name: Build, unit tests, smoke test, release build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The workflows themselves (with shellcheck on their scripts), at a pinned release built by the runner's Go,
+      # which verifies the module against the Go checksum database.
+      - run: go run "github.com/rhysd/actionlint/cmd/actionlint@${ACTIONLINT_VERSION}"
+      - run: shellcheck scripts/*.sh livetest/run.sh
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build the image (runs every unit test)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: ${{ env.IMAGE_NAME }}:ci
+          cache-from: type=gha,scope=build
+          cache-to: type=gha,mode=max,scope=build
+      - run: scripts/smoke.sh "${IMAGE_NAME}:ci"
+      # The build job's cache (type=gha, scope build), read by the plain buildx calls in the scripts below via
+      # BUILDX_CACHE_FROM: the dependency layer is downloaded once per pom.xml, not once per job. This action
+      # exposes the cache service's URL and token to those calls.
+      - uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
+      - run: scripts/release-build.sh 0.0.0-ci
+        env:
+          BUILDX_CACHE_FROM: type=gha,scope=build
+
+  # The plugin in the official broker with real logins and real MQTT clients: livetest/README.md.
+  livetest:
+    name: Live test
+    needs: [build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # The build job's cache (type=gha, scope build), read by the plain buildx calls in the scripts below via
+      # BUILDX_CACHE_FROM: the dependency layer is downloaded once per pom.xml, not once per job. This action
+      # exposes the cache service's URL and token to those calls.
+      - uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
+      - run: livetest/run.sh
+        env:
+          BUILDX_CACHE_FROM: type=gha,scope=build
+      # Results and logs only: run.sh deletes the service-account token when it ends, and the token's folder is
+      # excluded here as well.
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: livetest
+          path: |
+            livetest/.work
+            !livetest/.work/sa
+          retention-days: 14
+
+  release:
+    name: Release (semantic-release)
+    needs: [build, livetest]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    # contents: write pushes the tag and writes the GitHub Release; semantic-release also checks push access before
+    # it does anything. It pushes the tag with GITHUB_TOKEN through its own authenticated URL, so the checkout keeps
+    # persist-credentials: false. A tag pushed with GITHUB_TOKEN starts no workflow run.
+    # Comments, labels and failure issues are off in .releaserc.json, so no issues or pull-requests scope.
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # The release build (scripts/release-build.sh, the exec plugin's prepareCmd) uses buildx.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      # The build job's cache for the release build (scripts/release-build.sh), as in the build job.
+      - uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
+      - name: semantic-release
+        id: release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BUILDX_CACHE_FROM: type=gha,scope=build
+        run: npx --no-install semantic-release
+      # The release's jar, its SHA256SUMS and the plugin descriptor, for the image job: the image is made from these
+      # files, not a second build.
+      - if: steps.release.outputs.version != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  # The image, pushed after the release job on every push to main: tagged `main` and `sha-<commit>`, and on a release
+  # also `<version>`. It is built from the commit the release tagged, checked out by the tag, which must be the pushed
+  # commit this run tested. On a release the jar is the release's asset
+  # (checked against its SHA256SUMS); otherwise the build stage builds it natively, on $BUILDPLATFORM. Either way the
+  # jar is the same for every platform and the final stage only copies it, so no emulation is needed.
+  image:
+    name: Image
+    needs: [release]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release.outputs.tag || github.sha }}
+          persist-credentials: false
+      # The release tags the tested commit itself (it commits nothing back), so anything else fails the job.
+      - name: The checkout is the commit this run tested
+        env:
+          TESTED: ${{ github.sha }}
+        run: |
+          built=$(git rev-parse HEAD)
+          if [ "$built" != "$TESTED" ]; then
+            echo "::error::The release tag points at $built, not the tested commit $TESTED"
+            exit 1
+          fi
+      - name: Image name and version
+        id: name
+        env:
+          OWNER: ${{ github.repository_owner }}
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          echo "image=ghcr.io/${OWNER,,}/${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION:-0.0.0-SNAPSHOT}" >> "$GITHUB_OUTPUT"
+      # On a release, the image is made from the release's own jar (the asset SHA256SUMS lists) and the descriptor
+      # built with it, passed to the Dockerfile as its `jar` stage; without a release it is built from source.
+      - if: needs.release.outputs.version != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: dist
+      - name: The release's jar matches its SHA256SUMS
+        if: needs.release.outputs.version != ''
+        working-directory: dist
+        run: sha256sum --check --strict SHA256SUMS
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Tags and labels
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ steps.name.outputs.image }}
+          flavor: latest=false
+          tags: |
+            type=raw,value=main
+            type=raw,value=sha-${{ github.sha }}
+            type=raw,value=${{ needs.release.outputs.version }},enable=${{ needs.release.outputs.version != '' }}
+      - name: Build and push
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: VERSION=${{ steps.name.outputs.version }}
+          build-contexts: ${{ needs.release.outputs.version != '' && 'jar=dist' || '' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=build
+      - name: Summary
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          test -n "$DIGEST"
+          {
+            echo "### $IMAGE"
+            echo
+            echo "Index digest: \`$DIGEST\`"
+            echo
+            echo "Tags:"
+            echo
+            while read -r tag; do
+              [ -n "$tag" ] && echo "- \`$tag\`"
+            done <<<"$TAGS"
+          } >> "$GITHUB_STEP_SUMMARY"
