@@ -39,7 +39,8 @@ import java.util.logging.Logger;
  * </ul>
  *
  * Precedence, highest first: {@code overrides}, {@link #forced()}, system properties, environment,
- * {@link #defaults()}. {@code OTEL_SDK_DISABLED=true} is OpenTelemetry's own off switch: {@link
+ * {@link #defaults()}. An empty value counts as unset, as OpenTelemetry's specification says, so the
+ * default applies. {@code OTEL_SDK_DISABLED=true} is OpenTelemetry's own off switch: {@link
  * #open} then returns an SDK whose meter records nothing and binds no port.
  *
  * <p>The SDK is never made global ({@code GlobalOpenTelemetry} is untouched), registers no JVM
@@ -92,15 +93,13 @@ final class OtelSdk implements AutoCloseable {
    *     exporter's own error. Nothing is left running when it throws.
    */
   static OtelSdk open(ClassLoader serviceClassLoader, String scopeVersion, Map<String, String> overrides) {
-    Map<String, String> applied = new HashMap<>(forced());
-    applied.putAll(overrides);
     Logger silenced = quiet();
     // build() closes whatever it had started when it throws (autoconfigure's own contract).
     OpenTelemetrySdk sdk = AutoConfiguredOpenTelemetrySdk.builder()
         .setServiceClassLoader(serviceClassLoader)
         .disableShutdownHook()
         .addPropertiesSupplier(OtelSdk::defaults)
-        .addPropertiesCustomizer(config -> applied)
+        .addPropertiesCustomizer(config -> aboveEnvironment(config, overrides))
         .addMetricReaderCustomizer((reader, config) -> servedByPlugin(reader, config))
         .build()
         .getOpenTelemetrySdk();
@@ -114,6 +113,19 @@ final class OtelSdk implements AutoCloseable {
       shutdown(sdk);
       throw t;
     }
+  }
+
+  /**
+   * What wins over the environment: {@code overrides}, then {@link #forced()}, then the plugin's default
+   * for each setting that {@code config} holds empty. An empty variable hides the default below it, and
+   * OpenTelemetry would fall back to its own.
+   */
+  private static Map<String, String> aboveEnvironment(ConfigProperties config, Map<String, String> overrides) {
+    Map<String, String> applied = new HashMap<>(defaults());
+    applied.keySet().removeIf(name -> !config.getString(name, "").isEmpty());
+    applied.putAll(forced());
+    applied.putAll(overrides);
+    return applied;
   }
 
   /**

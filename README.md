@@ -82,7 +82,7 @@ The broker needs no setting: it finds the listener by itself. Its log then says
 ## Configuration
 
 Standard OpenTelemetry SDK environment variables (or `otel.*` system properties), read once when
-the broker starts the plugin:
+the broker starts the plugin. An empty one counts as unset:
 
 | Variable | Default here | Meaning |
 |---|---|---|

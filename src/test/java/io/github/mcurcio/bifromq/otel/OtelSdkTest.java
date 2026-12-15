@@ -82,6 +82,27 @@ class OtelSdkTest {
     });
   }
 
+  static Stream<String> settingsWithADefault() {
+    return OtelSdk.defaults().keySet().stream();
+  }
+
+  @ParameterizedTest
+  @MethodSource("settingsWithADefault")
+  void anEmptySettingMeansThePluginsDefault(String name) throws Exception {
+    // The default port itself: these tests run in the image build, where nothing else has it.
+    int port = Integer.parseInt(OtelSdk.defaults().get("otel.exporter.prometheus.port"));
+    withSystemProperties(Map.of(name, ""), () -> {
+      try (OtelSdk sdk = open(Map.of())) {
+        MeterInstruments.create(sdk.meter()).published("tenant-a", "alice", 3);
+        String page = Ports.scrape(Ports.outsideAddress(), port);
+        assertNotNull(page, "the page answers on the default address and port");
+        assertTrue(page.contains("service_name=\"bifromq\""), page);
+      }
+      // OTLP reads the protocol: grpc, OpenTelemetry's own default, would fail, as it is not bundled.
+      open(Map.of("otel.metrics.exporter", "otlp")).close();
+    });
+  }
+
   /**
    * What the loggers under {@code name} log (through java.util.logging, to the broker's output) during
    * {@code body}. Only those: an OTLP export another test abandoned may still report its failure.
