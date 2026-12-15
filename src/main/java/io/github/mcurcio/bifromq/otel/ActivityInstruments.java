@@ -7,7 +7,7 @@ package io.github.mcurcio.bifromq.otel;
  *
  * <p>Every method: called on the broker's own thread, synchronously, for every matching event;
  * O(1) in the number of series already held; no I/O, no lock the caller can wait on, no logging;
- * never throws (a throw would be caught by the broker and cost the event, nothing more). Every
+ * never throws (a throw would be caught by the listener and cost the event, nothing more). Every
  * argument is a {@code String} or a primitive already copied out of the broker's event, so an
  * implementation may keep it.
  */

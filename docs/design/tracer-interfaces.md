@@ -1,8 +1,15 @@
 # Tracer slice: frozen interfaces
 
-Kind: frozen interface page for one slice. Status: **frozen** (2026-12-14). An implementer who
-cannot meet it appends to `.claude/errata.md` (not committed) and stops; a change comes back as
-an erratum and a re-cut of this page, never a local edit.
+Kind: interface page for one slice. Status: **frozen** (2026-12-14, second cut). Code that
+disagrees with it has a bug; a change is a new cut of this page, landed with the code it changes.
+
+**What the second cut changed**, after the live test ran against the first:
+
+| First cut | Found | Now |
+|---|---|---|
+| the page's host "is OpenTelemetry's default, `0.0.0.0`" | OpenTelemetry's default is `localhost`, so nothing outside the container could read the page | `0.0.0.0` is the plugin's own default, in `defaults()` (section 3) |
+| `report` may throw; the broker catches it | the broker writes an ERROR line for every throw, on the delivery path, with no limit | `report` never throws; the first failure is logged, once |
+| `OtelSdk.close` joins `sdk.shutdown()` for 5 s | `shutdown()` itself blocks while it flushes, so close took longer than 5 s with OTLP and a silent peer | shutdown runs on its own daemon thread; close returns within 5 s |
 
 ## 0. What the slice delivers
 
@@ -52,7 +59,7 @@ public class OtelContext extends BifroMQPluginContext {
 @Extension
 public final class ActivityListener implements IEventCollector {
   public ActivityListener(OtelContext context);                   // the ONLY constructor
-  @Override public void report(Event<?> event);                   // = record(event, context.instruments())
+  @Override public void report(Event<?> event);                   // = record(event, context.instruments()); never throws
   static void record(Event<?> event, ActivityInstruments into);   // the whole mapping
 }
 
@@ -74,7 +81,7 @@ final class OtelSdk implements AutoCloseable {
   static Map<String, String> defaults();
   static Map<String, String> forced();
   Meter meter();
-  @Override public void close();                                  // never throws, idempotent
+  @Override public void close();                                  // never throws, idempotent, at most 5 s
 }
 ```
 
@@ -119,8 +126,13 @@ for each PublisherMessagePack p in ((Disted) event).messages():
 ```
 
 It reads no body, topic, client address or other metadata key; keeps no reference to the event
-(BifroMQ reuses it); no I/O, lock or logging. It may throw on a malformed event: the broker's
-`EventCollectorManager` catches `Throwable` per collector.
+(BifroMQ reuses it); no I/O, lock or logging. It may throw on a malformed event.
+
+**`ActivityListener.report` never throws.** It catches every `Throwable` from `record`, drops that
+event, and logs the first one only (one ERROR line for the life of the listener). The broker's own
+`EventCollectorManager` would catch it too, but writes an ERROR line each time, synchronously, for
+every event. This also covers an SDK class that first loads, and fails to, when the first event is
+recorded, after a good start. Later events are still tried, so one malformed event costs only itself.
 
 **`ActivityInstruments.published`**: O(1); never throws; `messages > 0`.
 
@@ -148,14 +160,18 @@ exporter name, a non-numeric or bound port, `grpc` protocol (no gRPC sender bund
 | `defaults()` (below env) | `forced()` (above env) |
 |---|---|
 | `otel.metrics.exporter=prometheus` | `otel.traces.exporter=none` |
-| `otel.exporter.otlp.protocol=http/protobuf` | `otel.logs.exporter=none` |
+| `otel.exporter.prometheus.host=0.0.0.0` | `otel.logs.exporter=none` |
+| `otel.exporter.otlp.protocol=http/protobuf` | |
 | `otel.service.name=bifromq` | |
 
 `OTEL_SDK_DISABLED=true` is OpenTelemetry's own switch: autoconfigure returns a no-op SDK, the
 meter records nothing and no port is bound. The context does not branch on it.
 
-**`OtelSdk.close`**: `sdk.shutdown().join(CLOSE_TIMEOUT_SECONDS, SECONDS)`; frees the page's port;
-never throws; idempotent.
+**`OtelSdk.close`** returns within `CLOSE_TIMEOUT_SECONDS` (5 s), whatever the exporter is doing;
+frees the page's port; never throws; idempotent. `sdk.shutdown()` blocks for its final OTLP flush
+(several waits of up to 5 s, one after another) before it returns a result, so it runs on a daemon
+thread and close joins that thread; a flush that needs longer is abandoned, and its last numbers are
+lost. With the Prometheus page close is immediate.
 
 ## 4. Configuration keys
 
@@ -166,7 +182,7 @@ the README is the user-facing copy; `defaults()` and `forced()` are the code's o
 |---|---|---|
 | `OTEL_SDK_DISABLED` / `otel.sdk.disabled` | `false` | the off switch |
 | `OTEL_METRICS_EXPORTER` | `prometheus` | `otlp` also supported |
-| `OTEL_EXPORTER_PROMETHEUS_HOST` / `_PORT` | `0.0.0.0` / `9464` | OTel's defaults |
+| `OTEL_EXPORTER_PROMETHEUS_HOST` / `_PORT` | `0.0.0.0` / `9464` | the host is the plugin's default (OTel's is `localhost`); the port is OTel's |
 | `OTEL_EXPORTER_OTLP_*` | OTel's | `OTEL_EXPORTER_OTLP_PROTOCOL` defaults to `http/protobuf` |
 | `OTEL_JAVA_METRICS_CARDINALITY_LIMIT` | `2000` | OTel's default |
 | `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES` | `bifromq` / none | resource attributes on `target_info` |
@@ -181,7 +197,9 @@ the README is the user-facing copy; `defaults()` and `forced()` are the code's o
   `com.google.protobuf`, `io.micrometer`, `io.netty`, okhttp, okio, Kotlin. Manifest:
   `Plugin-Id: bifromq-otel`, `Plugin-Class: io.github.mcurcio.bifromq.otel.BifromqOtelPlugin`,
   `Plugin-Version`, `Plugin-Provider`, `Plugin-Description`. `META-INF/extensions.idx` names
-  `ActivityListener` only.
+  `ActivityListener` only. `META-INF/LICENSE` and `META-INF/NOTICE` are the repository's own files:
+  Apache-2.0 asks for the licence with the bundled classes, and the image holds no other file that
+  could carry it.
 - `target/plugin/plugin.properties`: pf4j's directory descriptor, filtered from the same pom
   properties (`plugin.id`, `plugin.class`, `plugin.provider`, `project.version`) as the manifest.
 - Image (files only, `FROM scratch`): `/plugin.properties` and `/lib/bifromq-otel.jar`. Mounted at
@@ -190,7 +208,8 @@ the README is the user-facing copy; `defaults()` and `forced()` are the code's o
   folder holding bifromq-k8s's jar plus this image mounted as a nested `--mount type=image`
   subfolder; the 4.0.1 broker logged `Loaded plugin: bifromq-k8s@…`, `Loaded plugin:
   bifromq-otel@…` and `Event collector loaded: io.github.mcurcio.bifromq.otel.ActivityListener`.
-- Release assets: `dist/bifromq-otel-<version>.jar`, `dist/SHA256SUMS`; the release image is built
+- Release assets: `dist/bifromq-otel-<version>.jar`, `dist/SHA256SUMS` (which lists only the jar, so
+  it checks out against what was published); the release image is built
   from `dist` (`--build-context jar=dist`), so `dist` also holds `plugin.properties`.
 
 ## 6. Files the slice owns
@@ -205,18 +224,18 @@ The implementer adds: the bodies; `src/test/java/io/github/mcurcio/bifromq/otel/
 `.github/workflows/ci.yml` (bifromq-k8s's shape: build with tests, smoke, livetest, release-build
 dry run on PRs; release, then image push to `ghcr.io/<owner>/bifromq-otel` on main);
 `livetest/run.sh`, `livetest/standalone.yml`, `livetest/README.md`; `CONTRIBUTING.md`,
-`SECURITY.md`; README sections it proves. Nothing else.
+`SECURITY.md`; `NOTICE`; README sections it proves. Nothing else.
 
 ## 7. Test architecture
 
 | Module | Isolation | Tests (each a behaviour) |
 |---|---|---|
-| `ActivityListener.record` | pure; a recording `ActivityInstruments` fake; real `Disted` and protobuf `PublisherMessagePack` objects (provided jars are on the test classpath) | sums messages across topic packs; one call per publisher pack; userId from metadata `userId`, never `username`; missing userId gives `""`; a pack of zero messages records nothing; non-`DISTED` types record nothing |
+| `ActivityListener.record` | pure; a recording `ActivityInstruments` fake; real `Disted` and protobuf `PublisherMessagePack` objects (provided jars are on the test classpath) | sums messages across topic packs; one call per publisher pack; userId from metadata `userId`, never `username`; missing userId gives `""`; a pack of zero messages records nothing; non-`DISTED` types record nothing; through `report`, instruments that throw an `Error` on every event reach no caller and leave one log line |
 | `MeterInstruments` | real `SdkMeterProvider` with `InMemoryMetricReader` (`opentelemetry-sdk-testing`) | name, unit, description, monotonic sum; exactly the attributes `tenant`, `user`; values add per (tenant, user) |
-| `OtelSdk` | real autoconfigure, settings through `overrides` (and system properties, restored after, for the forced-settings test), a free local port | default exporter serves `bifromq_published_messages_total` on the port; a traces or logs exporter set in system properties never fails `open`; `otel.sdk.disabled=true` binds no port and its meter records nothing; an unknown exporter, a non-numeric port, a bound port and `grpc` each throw and leave the port free; `close()` frees the port and runs twice |
+| `OtelSdk` | real autoconfigure, settings through `overrides` (and system properties, restored after, for the forced-settings test), a free local port | with only the port set, the page serves `bifromq_published_messages_total` on an address other than loopback; a host the operator sets wins over the default; a traces or logs exporter set in system properties never fails `open`; `otel.sdk.disabled=true` binds no port and its meter records nothing; an unknown exporter, a non-numeric port, a bound port and `grpc` each throw and leave the port free; `close()` frees the port and runs twice, and returns within its limit while an OTLP peer accepts and never answers |
 | `OtelContext` | real `BifroMQPluginDescriptor` (public constructor) with the test class loader | `start` with each bad setting above does not throw and `instruments()` is `InertInstruments`; good settings give `MeterInstruments`; `close()` after failure and twice does not throw; `instruments()` is never null before `start` |
 | static-work rule | reflection over the seven classes | every static field is final and a compile-time constant |
-| the jar and image | `scripts/smoke.sh <image>` | image holds exactly the two files; descriptor and manifest agree; no unrelocated `io/opentelemetry/` or `io/prometheus/`; no forbidden package; `extensions.idx` names only `ActivityListener`; services files renamed |
+| the jar and image | `scripts/smoke.sh <image>` | image holds exactly the two files; descriptor and manifest agree; no unrelocated `io/opentelemetry/` or `io/prometheus/`; no forbidden package; `extensions.idx` names only `ActivityListener`; services files renamed; the jar's LICENSE and NOTICE are the repository's |
 | the broker boundary (conformance) | `livetest/run.sh` | section 8 |
 
 ## 8. Live test shape (`livetest/run.sh`, Docker only, CI on every PR)
@@ -242,10 +261,10 @@ Three broker runs, one at a time, each started and waited on through bifromq-k8s
 |---|---|---|---|
 | A baseline | bifromq-k8s only | none | login probes (right password admitted; wrong password refused; unknown login refused); a granted publish reaches a subscriber; memory A |
 | B healthy | both | default | `Loaded plugin:` lines are exactly bifromq-k8s and bifromq-otel; one `Event collector loaded: …ActivityListener`; nothing names `demo`; probes give A's outcomes; publishing 3 messages as `writer` raises `bifromq_published_messages_total{user="writer"}` by exactly 3 on `:9464`; memory B; report B minus A |
-| C failed start | both | `OTEL_EXPORTER_PROMETHEUS_PORT=not-a-port` | broker running after the probes; both plugins loaded; exactly one ERROR line from bifromq-otel naming the port setting; `:9464` refuses connections; probes give A's outcomes; the publish reaches the subscriber |
+| C failed start | both | `OTEL_EXPORTER_PROMETHEUS_PORT=not-a-port` | broker running after the probes; both plugins loaded; exactly one ERROR line from bifromq-otel naming the port setting; `:9464` refuses the client that run B served (checked only if B did serve it); probes give A's outcomes; the publish reaches the subscriber |
 
 Results: one PASS/FAIL line per check, MEASURE lines for heap and metaspace (A, B, B minus A),
-logs saved; exit 0 only if every check passes.
+plus the metaspace of the plugins' own class loaders (`VM.classloader_stats`), logs saved; exit 0 only if every check passes.
 
 ## 9. Mutation probes (each must turn a test red)
 
@@ -257,15 +276,23 @@ logs saved; exit 0 only if every check passes.
 | an `AttributeKey` made a static field | static-work test |
 | `io.prometheus` relocation removed | `smoke.sh` |
 | `defaults()` drops `otel.metrics.exporter=prometheus` | `OtelSdk` test, live run B |
+| `defaults()` drops `otel.exporter.prometheus.host=0.0.0.0` | `OtelSdk` test, live run B |
+| `report` does not catch | `ActivityListener` test |
+| `report` logs every failure | `ActivityListener` test |
+| `close` joins `sdk.shutdown()` on the caller's thread | `OtelSdk` close-limit test |
 | `forced()` drops `otel.traces.exporter=none` | `OtelSdk` test: with system properties `otel.traces.exporter=otlp` and `otel.exporter.otlp.protocol=grpc`, `open` still succeeds |
 | `open` ignores `OTEL_SDK_DISABLED` (bypasses autoconfigure) | `OtelSdk` disabled test |
 
 ## 10. Costs and risks
 
+- **The page is open by default**: it answers on every interface, without a login, and names every
+  login that published. OpenTelemetry's own default avoids that, at the price of a page no Prometheus
+  outside the container can read. The README says who can read it and how to narrow it.
 - **OTel SDK internals log through `java.util.logging`**, not slf4j; exporter failures (OTLP) log
   there, throttled by the SDK. Only the plugin's own start failure is "logged once".
 - **OTLP over gRPC is not supported** (no gRPC sender bundled, to keep okhttp and Kotlin out).
-- **Jar size** about 2.1 MB, 1,345 classes (skeleton build); metaspace cost measured in run B.
+- **Jar size** about 2.1 MB, 1,345 classes (skeleton build); metaspace cost measured in run B after the page was read:
+  2.0 MB for the plugin's own classes, 1.7 to 2.0 MB more in the whole JVM, 0 to 4 MB more heap.
   Baseline of the bare 4.0.1 broker, no plugins, `-Xmx512m`, after a full GC (2026-12-14 spike):
   heap 78 MB used, metaspace 48 MB used.
 - **The SDK is alpha in one place**: `opentelemetry-exporter-prometheus` is `-alpha`; the BOMs are

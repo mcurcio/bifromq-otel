@@ -1,5 +1,8 @@
 package io.github.mcurcio.bifromq.otel;
 
+import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.api.common.Attributes;
+import io.opentelemetry.api.metrics.LongCounter;
 import io.opentelemetry.api.metrics.Meter;
 
 /**
@@ -34,16 +37,37 @@ final class MeterInstruments implements ActivityInstruments {
   /** The attribute key carrying the authenticated user id. */
   static final String USER = "user";
 
-  private MeterInstruments() {}
+  private static final String PUBLISHED_MESSAGES_UNIT = "{message}";
+
+  private static final String PUBLISHED_MESSAGES_DESCRIPTION =
+      "Messages published by each login and accepted by the broker for distribution.";
+
+  private final LongCounter publishedMessages;
+  private final AttributeKey<String> tenantKey;
+  private final AttributeKey<String> userKey;
+
+  private MeterInstruments(
+      LongCounter publishedMessages, AttributeKey<String> tenantKey, AttributeKey<String> userKey) {
+    this.publishedMessages = publishedMessages;
+    this.tenantKey = tenantKey;
+    this.userKey = userKey;
+  }
 
   /**
    * Builds every instrument on {@code meter}. Called once, by {@link OtelContext#init()}, inside
    * its guard; may throw whatever the SDK throws (the context then stays inert).
    */
   static MeterInstruments create(Meter meter) {
-    throw new UnsupportedOperationException("tracer slice: not implemented");
+    LongCounter publishedMessages = meter.counterBuilder(PUBLISHED_MESSAGES)
+        .setUnit(PUBLISHED_MESSAGES_UNIT)
+        .setDescription(PUBLISHED_MESSAGES_DESCRIPTION)
+        .build();
+    return new MeterInstruments(
+        publishedMessages, AttributeKey.stringKey(TENANT), AttributeKey.stringKey(USER));
   }
 
   @Override
-  public void published(String tenant, String user, long messages) {}
+  public void published(String tenant, String user, long messages) {
+    publishedMessages.add(messages, Attributes.of(tenantKey, tenant, userKey, user));
+  }
 }

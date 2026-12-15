@@ -188,6 +188,13 @@
       <artifactId>junit-platform-launcher</artifactId>
       <scope>test</scope>
     </dependency>
+    <!-- A logging binding for the tests that check what the plugin logs (it writes to System.err). -->
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>slf4j-simple</artifactId>
+      <version>${slf4j.version}</version>
+      <scope>test</scope>
+    </dependency>
     <!-- InMemoryMetricReader, for the instruments' series contract tests. -->
     <dependency>
       <groupId>io.opentelemetry</groupId>
@@ -198,6 +205,19 @@
 
   <build>
     <finalName>bifromq-otel</finalName>
+
+    <!-- The licence and the bundled libraries' attributions travel inside the jar, the one file of
+         every release artifact that holds their classes. -->
+    <resources>
+      <resource>
+        <directory>${project.basedir}</directory>
+        <includes>
+          <include>LICENSE</include>
+          <include>NOTICE</include>
+        </includes>
+        <targetPath>META-INF</targetPath>
+      </resource>
+    </resources>
 
     <plugins>
       <plugin>
@@ -315,14 +335,15 @@
                   <artifact>*:*</artifact>
                   <excludes>
                     <exclude>module-info.class</exclude>
-                    <exclude>META-INF/versions/*/module-info.class</exclude>
+                    <!-- Multi-release entries: the shaded jar is not multi-release (its manifest
+                         is written above), so the JVM never reads them, and shade does not
+                         relocate them (an unrelocated io/opentelemetry class would remain). -->
+                    <exclude>META-INF/versions/**</exclude>
                     <exclude>META-INF/*.SF</exclude>
                     <exclude>META-INF/*.DSA</exclude>
                     <exclude>META-INF/*.RSA</exclude>
                     <exclude>META-INF/*.EC</exclude>
                     <exclude>META-INF/jandex.idx</exclude>
-                    <!-- OSGi metadata: a second MANIFEST.MF, never read here. -->
-                    <exclude>META-INF/versions/*/OSGI-INF/**</exclude>
                   </excludes>
                 </filter>
               </filters>
@@ -330,7 +351,6 @@
                 <!-- The SDK finds its exporters through ServiceLoader: merge every
                      META-INF/services file and rename it to the relocated interface. -->
                 <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
-                <transformer implementation="org.apache.maven.plugins.shade.resource.ApacheNoticeResourceTransformer"/>
                 <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
                   <manifestEntries>
                     <Plugin-Id>${plugin.id}</Plugin-Id>

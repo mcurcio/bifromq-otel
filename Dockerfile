@@ -36,6 +36,8 @@ RUN mvn -B -ntp -C -Dmaven.repo.local=/deps dependency:go-offline \
       -Dartifact="org.apache.maven.surefire:surefire-junit-platform:$(mvn -B -q -Dmaven.repo.local=/deps help:evaluate -Dexpression=surefire.version -DforceStdout)"
 
 ARG VERSION=0.0.0-SNAPSHOT
+# LICENSE and NOTICE go into the jar's META-INF.
+COPY LICENSE NOTICE ./
 COPY src ./src
 RUN mvn -B -ntp -C -Dmaven.repo.local=/deps -Drevision="$VERSION" verify \
  && mkdir /out \

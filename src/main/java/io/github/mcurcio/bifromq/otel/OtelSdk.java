@@ -1,18 +1,25 @@
 package io.github.mcurcio.bifromq.otel;
 
 import io.opentelemetry.api.metrics.Meter;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.autoconfigure.AutoConfiguredOpenTelemetrySdk;
+import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * One running OpenTelemetry SDK and its metrics exporter: the plugin's only adapter to the SDK
  * and the network. Configured by OpenTelemetry's own environment autoconfiguration ({@code
  * AutoConfiguredOpenTelemetrySdk}), so every standard {@code OTEL_*} variable and {@code otel.*}
- * system property means what the OpenTelemetry docs say, with four differences, all written in
+ * system property means what the OpenTelemetry docs say, with five differences, all written in
  * {@link #defaults()} and {@link #forced()} and nowhere else:
  *
  * <ul>
  *   <li>{@code otel.metrics.exporter} defaults to {@code prometheus} (OpenTelemetry's default is
  *       {@code otlp});
+ *   <li>{@code otel.exporter.prometheus.host} defaults to {@code 0.0.0.0} (OpenTelemetry's default
+ *       is {@code localhost}, which nothing outside the broker's container could read);
  *   <li>{@code otel.exporter.otlp.protocol} defaults to {@code http/protobuf}, the only OTLP
  *       protocol bundled ({@code grpc} fails at start, so the plugin stays inert);
  *   <li>{@code otel.service.name} defaults to {@code bifromq};
@@ -33,10 +40,17 @@ final class OtelSdk implements AutoCloseable {
   /** The instrumentation scope name every instrument is made under. */
   static final String SCOPE_NAME = "bifromq-otel";
 
-  /** The longest {@link #close()} waits for the exporter's last flush, in seconds. */
+  /** The longest {@link #close()} takes, whatever the exporter is doing, in seconds. */
   static final int CLOSE_TIMEOUT_SECONDS = 5;
 
-  private OtelSdk() {}
+  private final OpenTelemetrySdk sdk;
+  private final Meter meter;
+  private final AtomicBoolean closed = new AtomicBoolean();
+
+  private OtelSdk(OpenTelemetrySdk sdk, Meter meter) {
+    this.sdk = sdk;
+    this.meter = meter;
+  }
 
   /**
    * Builds the SDK and starts its exporter. With the Prometheus exporter that binds the page's
@@ -54,28 +68,85 @@ final class OtelSdk implements AutoCloseable {
    *     exporter's own error. Nothing is left running when it throws.
    */
   static OtelSdk open(ClassLoader serviceClassLoader, String scopeVersion, Map<String, String> overrides) {
-    throw new UnsupportedOperationException("tracer slice: not implemented");
+    Map<String, String> applied = new HashMap<>(forced());
+    applied.putAll(overrides);
+    // build() closes whatever it had started when it throws (autoconfigure's own contract).
+    OpenTelemetrySdk sdk = AutoConfiguredOpenTelemetrySdk.builder()
+        .setServiceClassLoader(serviceClassLoader)
+        .disableShutdownHook()
+        .addPropertiesSupplier(OtelSdk::defaults)
+        .addPropertiesCustomizer(config -> applied)
+        .build()
+        .getOpenTelemetrySdk();
+    try {
+      Meter meter = sdk.getMeterProvider()
+          .meterBuilder(SCOPE_NAME)
+          .setInstrumentationVersion(scopeVersion)
+          .build();
+      return new OtelSdk(sdk, meter);
+    } catch (Throwable t) {
+      shutdown(sdk);
+      throw t;
+    }
   }
 
   /** The plugin's defaults, below the environment ({@code otel.*} names). */
   static Map<String, String> defaults() {
-    throw new UnsupportedOperationException("tracer slice: not implemented");
+    return Map.of(
+        "otel.metrics.exporter", "prometheus",
+        "otel.exporter.prometheus.host", "0.0.0.0",
+        "otel.exporter.otlp.protocol", "http/protobuf",
+        "otel.service.name", "bifromq");
   }
 
   /** The settings the plugin always applies, above the environment ({@code otel.*} names). */
   static Map<String, String> forced() {
-    throw new UnsupportedOperationException("tracer slice: not implemented");
+    return Map.of(
+        "otel.traces.exporter", "none",
+        "otel.logs.exporter", "none");
   }
 
   /** The meter every instrument is made on (scope {@link #SCOPE_NAME}, the plugin's version). */
   Meter meter() {
-    throw new UnsupportedOperationException("tracer slice: not implemented");
+    return meter;
   }
 
   /**
    * Shuts the SDK down: stops the Prometheus page (its port is free afterwards) or flushes OTLP
-   * once, waiting at most {@link #CLOSE_TIMEOUT_SECONDS}. Idempotent. Never throws.
+   * once. Returns within {@link #CLOSE_TIMEOUT_SECONDS}; a flush that needs longer is abandoned.
+   * Idempotent. Never throws.
    */
   @Override
-  public void close() {}
+  public void close() {
+    if (closed.compareAndSet(false, true)) {
+      shutdown(sdk);
+    }
+  }
+
+  /**
+   * Shuts {@code sdk} down, waiting at most {@link #CLOSE_TIMEOUT_SECONDS}. The SDK's own {@code
+   * shutdown()} blocks while it flushes (several waits of 5 s each, one after another), before it
+   * returns the result a caller could wait on with a limit; so it runs on a daemon thread, and the
+   * limit is on that thread. Swallows everything: a failed flush is the SDK's to report (it logs
+   * through {@code java.util.logging}), and the caller is the broker's stop path, which must not
+   * fail.
+   */
+  private static void shutdown(OpenTelemetrySdk sdk) {
+    try {
+      Thread closer = new Thread(() -> {
+        try {
+          sdk.shutdown().join(CLOSE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        } catch (Throwable ignored) {
+          // The SDK reports its own failures; nobody is left to act on this one.
+        }
+      }, "bifromq-otel-close");
+      closer.setDaemon(true);
+      closer.start();
+      closer.join(TimeUnit.SECONDS.toMillis(CLOSE_TIMEOUT_SECONDS));
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    } catch (Throwable ignored) {
+      // Never throws: see the method comment.
+    }
+  }
 }
