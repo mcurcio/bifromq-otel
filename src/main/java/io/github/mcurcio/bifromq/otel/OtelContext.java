@@ -86,11 +86,24 @@ public class OtelContext extends BifroMQPluginContext {
           "bifromq-otel could not start and records nothing; the broker, its logins and message"
               + " delivery are not affected. Cause: {}. Check the OTEL_* settings (see the"
               + " bifromq-otel README).",
-          cause.toString(),
+          reason(cause),
           cause);
     } catch (Throwable ignored) {
       // Nothing left to tell anyone with; staying inert is the whole failure policy.
     }
+  }
+
+  /**
+   * {@code failure} and, when it only wraps another, the one at the bottom: autoconfigure reports a
+   * port in use as "Unexpected configuration error" and keeps the reason in its cause.
+   */
+  private static String reason(Throwable failure) {
+    Throwable root = failure;
+    // Bounded: a chain of causes may loop.
+    for (int depth = 0; root.getCause() != null && depth < 20; depth++) {
+      root = root.getCause();
+    }
+    return root == failure ? failure.toString() : failure + " (" + root + ")";
   }
 
   /**

@@ -17,8 +17,8 @@ interface ActivityInstruments {
    * Adds {@code messages} to the published-messages counter of one login.
    *
    * @param tenant the publisher's tenant id, as the broker reports it ({@code ClientInfo.tenantId})
-   * @param user the publisher's authenticated user id ({@code ClientInfo} metadata {@code userId});
-   *     the empty string when the broker reports none
+   * @param user the publisher's user id as the broker's auth provider returned it ({@code
+   *     ClientInfo} metadata {@code userId}), of any length; the empty string when there is none
    * @param messages how many messages; greater than zero
    */
   void published(String tenant, String user, long messages);

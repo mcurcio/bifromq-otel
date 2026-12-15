@@ -25,7 +25,7 @@ import org.junit.jupiter.params.provider.MethodSource;
  */
 class NoStaticWorkTest {
 
-  static List<Class<?>> pluginClasses() {
+  static List<Class<?>> pluginClasses() throws ClassNotFoundException {
     return List.of(
         BifromqOtelPlugin.class,
         OtelContext.class,
@@ -33,12 +33,14 @@ class NoStaticWorkTest {
         ActivityInstruments.class,
         MeterInstruments.class,
         InertInstruments.class,
-        OtelSdk.class);
+        OtelSdk.class,
+        PageExecutor.class,
+        Class.forName(PageExecutor.class.getName() + "$Request"));
   }
 
   /**
    * Every class file the plugin's package compiles to, nested and synthetic ones included (an enum
-   * switch compiles to one with a static initialiser), is one of the seven and has no initialiser.
+   * switch compiles to one with a static initialiser), is listed in {@link #pluginClasses()} and has no initialiser.
    */
   @Test
   void noClassFileOfThePackageHasAStaticInitialiser() throws Exception {
@@ -49,8 +51,8 @@ class NoStaticWorkTest {
       files = listed.filter(f -> f.toString().endsWith(".class")).sorted().collect(Collectors.toList());
     }
     Set<String> names = files.stream().map(f -> f.getFileName().toString()).collect(Collectors.toSet());
-    Set<String> want = pluginClasses().stream().map(c -> c.getSimpleName() + ".class").collect(Collectors.toSet());
-    assertEquals(want, names, "the package compiles to exactly the seven classes");
+    Set<String> want = pluginClasses().stream().map(c -> c.getName().substring(c.getPackageName().length() + 1) + ".class").collect(Collectors.toSet());
+    assertEquals(want, names, "the package compiles to exactly the listed classes");
     for (Path file : files) {
       String bytes = new String(Files.readAllBytes(file), StandardCharsets.ISO_8859_1);
       assertFalse(bytes.contains("<clinit>"), file.getFileName() + " has a static initialiser");

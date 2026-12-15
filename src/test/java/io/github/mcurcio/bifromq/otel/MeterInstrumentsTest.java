@@ -57,6 +57,37 @@ class MeterInstrumentsTest {
   }
 
   @Test
+  void aLongTenantOrUserIsShortenedAndStaysDistinct() {
+    MeterInstruments instruments = MeterInstruments.create(provider.get("test"));
+    String shared = "x".repeat(65_000);
+    instruments.published(shared, shared + "a", 1);
+    instruments.published(shared, shared + "b", 2);
+    instruments.published(shared, shared + "b", 3);
+    Map<String, Long> byUser = published().getLongSumData().getPoints().stream().collect(Collectors.toMap(
+        p -> p.getAttributes().get(AttributeKey.stringKey("user")), LongPointData::getValue));
+    assertEquals(Set.of(1L, 5L), Set.copyOf(byUser.values()), "two users, each its own series");
+    byUser.keySet().forEach(user -> {
+      assertEquals(256, user.length());
+      assertTrue(user.matches("x{239}~[0-9a-f]{16}"), user);
+    });
+    published().getLongSumData().getPoints().forEach(
+        p -> assertEquals(256, p.getAttributes().get(AttributeKey.stringKey("tenant")).length()));
+  }
+
+  @Test
+  void aValueAtTheLimitIsKeptAndAShortenedOneNeverEndsInHalfACharacter() {
+    MeterInstruments instruments = MeterInstruments.create(provider.get("test"));
+    String atLimit = "y".repeat(256);
+    String pairAcrossTheCut = "z".repeat(238) + "\uD83D\uDE00".repeat(100);
+    instruments.published("t", atLimit, 1);
+    instruments.published("t", pairAcrossTheCut, 1);
+    Set<String> users = published().getLongSumData().getPoints().stream()
+        .map(p -> p.getAttributes().get(AttributeKey.stringKey("user"))).collect(Collectors.toSet());
+    assertTrue(users.contains(atLimit));
+    assertTrue(users.stream().anyMatch(u -> u.matches("z{238}~[0-9a-f]{16}")), users.toString());
+  }
+
+  @Test
   void valuesAddUpPerTenantAndUser() {
     MeterInstruments instruments = MeterInstruments.create(provider.get("test"));
     instruments.published("tenant-a", "alice", 3);

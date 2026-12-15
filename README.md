@@ -8,8 +8,7 @@ BifroMQ ships no metrics exporter of its own. bifromq-otel listens to the broker
 (the `IEventCollector` extension point, the only edge it has into the broker) and keeps counters
 in memory; the standard OpenTelemetry exporter publishes them on its own thread.
 
-> **Status: in development, no release yet.** This first version counts one thing: messages
-> published per login. More instruments follow.
+It counts one thing so far: messages published per login.
 
 ## What it records
 
@@ -17,7 +16,13 @@ in memory; the standard OpenTelemetry exporter publishes them on its own thread.
 |---|---|---|---|
 | `bifromq_published_messages_total` | counter | `tenant`, `user` | messages each login published that the broker accepted for distribution |
 
-`user` is the user id the broker's auth provider authenticated, never text the client sent. No
+`tenant` and `user` are whatever the broker's auth provider returned for the login. Some providers copy
+them from the client: BifroMQ's built-in one, which the broker uses when you configure none, accepts
+every client and takes its username as the user id (and, for a username like `a/b`, `a` as the tenant).
+With such a provider anyone who can connect chooses these values. `user` is empty when the provider
+returned none.
+
+A value longer than 256 characters is shortened to its beginning, `~` and a hash of the whole. No
 message body, topic name or client address is ever recorded.
 
 ## Contents
@@ -58,8 +63,12 @@ Mount it as a subfolder of the broker's plugins folder, beside any other plugins
     apache/bifromq:4.0.1-incubating
   ```
 
-- **Kubernetes**: an [image volume](https://kubernetes.io/docs/concepts/storage/volumes/#image)
-  mounted at the same path.
+- **Kubernetes** (1.35 or later, or 1.33 and 1.34 with the `ImageVolume` feature gate on; the node's
+  container runtime must support it too): an
+  [image volume](https://kubernetes.io/docs/concepts/storage/volumes/#image) mounted at the same path.
+  The broker's pod then needs this image to start: on a node that neither holds it nor can pull it, the
+  broker does not start at all. So name the image by digest, set `pullPolicy: IfNotPresent`, and have the
+  nodes pull it before you roll the broker.
 - **Anything else**: put the release's jar straight into the plugins folder.
 
 The official broker image ships a demo plugin in that folder, and the broker loads every plugin it
@@ -83,7 +92,7 @@ the broker starts the plugin:
 | `OTEL_EXPORTER_PROMETHEUS_PORT` | `9464` | port the page binds |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_METRICS_*` | OpenTelemetry's | where OTLP goes |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/protobuf` | the only OTLP protocol bundled; `grpc` is not |
-| `OTEL_JAVA_METRICS_CARDINALITY_LIMIT` | `2000` | most series per metric; past it, new label sets go to one overflow series |
+| `OTEL_JAVA_METRICS_CARDINALITY_LIMIT` | `2000` | most series per metric, the overflow series included. See [the series limit](#the-series-limit) |
 | `OTEL_SERVICE_NAME` | `bifromq` | the `service.name` resource attribute |
 
 Traces and logs exporters are always off: the plugin makes neither.
@@ -102,27 +111,54 @@ scrape_configs:
 Each broker counts only what it handled, and from zero after a restart. In a cluster, scrape every
 broker and add them up: `sum by (user) (rate(bifromq_published_messages_total[5m]))`.
 
+A request gets 10 s, then the page closes its connection.
+
+### The series limit
+
+Once a metric holds its limit of series, every login not seen before is counted in one extra series,
+labelled `otel_metric_overflow="true"`, without `tenant` or `user`. Totals stay right, but those logins
+are not counted by name until the broker restarts: a series is never dropped to make room. Nothing is
+logged when it happens, so watch for it on the page:
+
+```promql
+bifromq_published_messages_total{otel_metric_overflow="true"}
+```
+
+In `sum by (user)` the overflow shows as an empty user, as does a login without a user id; add
+`otel_metric_overflow=""` to the selector to leave it out.
+
 ## Safety
 
 - A setting the SDK rejects, or a port already in use, leaves the plugin inert: it logs one error
-  line and records nothing. The broker, its logins and message delivery carry on unaffected.
+  line with the reason and records nothing. The broker, its logins and message delivery carry on
+  unaffected.
 - An event the plugin cannot count is dropped. Only the first is logged, so a lasting fault never
   fills the broker's log.
 - Nothing the plugin does on the broker's thread waits: each event only adds to an in-memory
   counter.
 - When the broker stops, the plugin takes at most 5 s to close. An OTLP collector that does not
   answer in that time costs the last numbers, not a longer stop.
-- The number of series is bounded by the cardinality limit. The plugin shares the broker's memory, so
-  leave room for it: with a handful of series, the live test measured its classes at 2 MB of
-  metaspace, and 0 to 4 MB more heap after a full garbage collection. `OTEL_SDK_DISABLED=true` turns it off.
+- Memory is bounded by [the series limit](#the-series-limit) and the 256-character limit on each label
+  value. The plugin shares the broker's memory, and the official start script ends the broker when the
+  heap runs out, so leave room, above all if you raise the series limit. With a handful of series, the
+  live test measured its classes at 2 MB of metaspace, and 0 to 4 MB more heap after a full garbage
+  collection.
+- The page's connections count against the broker's open-file limit. With a low one (1024, say), someone
+  who opens hundreds of connections to the page can keep MQTT clients from connecting. The official image
+  in Docker normally runs with a far higher limit; elsewhere, check `ulimit -n`.
+- `OTEL_SDK_DISABLED=true` turns the plugin off.
 
 ## Security
 
 The page has no login and no encryption. Anyone who can reach its port can read the tenant and user id
-of every login that published, and how much. `0.0.0.0` makes it answer on every interface of the
-broker's host or pod, so let only your Prometheus reach the port (a firewall, a Kubernetes
-NetworkPolicy, or a port you do not publish), or set `OTEL_EXPORTER_PROMETHEUS_HOST` to a narrower
-address. To report a vulnerability, see [SECURITY.md](SECURITY.md).
+of every login that published, and how much. They can also keep the page busy: a stalled request is cut
+off after 10 s, but someone who keeps sending them can still keep Prometheus from reading the page.
+Logins and delivery carry on.
+
+`0.0.0.0` makes the page answer on every interface of the broker's host or pod, so let only your
+Prometheus reach the port (a firewall, a Kubernetes NetworkPolicy, or a port you do not publish), or set
+`OTEL_EXPORTER_PROMETHEUS_HOST` to a narrower address. To report a vulnerability, see
+[SECURITY.md](SECURITY.md).
 
 ## Building and testing
 
@@ -135,7 +171,7 @@ livetest/run.sh                         # the official broker with real MQTT cli
 ```
 
 [livetest/README.md](livetest/README.md) says what the live test checks, and
-[docs/design/tracer-interfaces.md](docs/design/tracer-interfaces.md) holds the interfaces.
+[docs/architecture.md](docs/architecture.md) what each class promises.
 
 ## Extending
 

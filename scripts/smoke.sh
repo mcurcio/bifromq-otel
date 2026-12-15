@@ -9,7 +9,10 @@
 #     io/prometheus/ class is left where another copy in the broker could meet it;
 #   - no package the broker supplies (or that must not load twice) and no native library is bundled;
 #   - every META-INF/services file is renamed to, and names, relocated classes;
-#   - the jar carries this repository's LICENSE and NOTICE (the bundled libraries' licence asks for it);
+#   - every bundled class the plugin names in a string (the loggers it turns off) is in the jar
+#     under that name: neither the relocation nor a library update may leave the string behind;
+#   - the jar carries this repository's LICENSE and NOTICE, and NOTICE the BSD text that the bundled
+#     protobuf-derived code requires (the bundled libraries' licences ask for it);
 #   - no README line pins a concrete plugin version (they go stale: write <version>).
 set -euo pipefail
 
@@ -102,6 +105,21 @@ if [ -n "$stray" ]; then
   head -20 <<<"$stray" >&2
   exit 1
 fi
+
+if grep -q '/exporter/internal/marshal/CodedOutputStream\.class$' <<<"$entries" &&
+  ! grep -q 'Copyright 2008 Google Inc\.' "$root/NOTICE"; then
+  echo "FAIL: the jar holds code from Protocol Buffers, and NOTICE does not carry its licence" >&2
+  exit 1
+fi
+
+named=$(unzip -p "$jar" "${own}OtelSdk.class" | LC_ALL=C grep -aoE 'io\.([a-z]+\.)+[A-Z][A-Za-z]+' | sort -u)
+test "$(grep -c . <<<"$named")" -ge 2 || { echo "FAIL: OtelSdk names no logger to turn off" >&2; exit 1; }
+while read -r class; do
+  if ! grep -qxF "${class//.//}.class" <<<"$entries"; then
+    echo "FAIL: OtelSdk names $class, which the jar does not hold" >&2
+    exit 1
+  fi
+done <<<"$named"
 
 services=$(grep -E '^META-INF/services/.' <<<"$entries" || true)
 if [ -z "$services" ]; then

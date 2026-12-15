@@ -1,12 +1,16 @@
 package io.github.mcurcio.bifromq.otel;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -40,29 +44,54 @@ class OtelContextTest {
 
   static Stream<Arguments> badSettings() {
     return Stream.of(
-        Arguments.of("an unknown exporter", Map.of("otel.metrics.exporter", "nope")),
-        Arguments.of("a port that is not a number", Map.of("otel.exporter.prometheus.port", "not-a-port")),
-        Arguments.of("grpc, which is not bundled", Map.of("otel.metrics.exporter", "otlp", "otel.exporter.otlp.protocol", "grpc")));
+        Arguments.of("an unknown exporter", Map.of("otel.metrics.exporter", "nope"), "nope"),
+        Arguments.of(
+            "a port that is not a number",
+            Map.of("otel.exporter.prometheus.port", "not-a-port"),
+            "otel.exporter.prometheus.port"),
+        Arguments.of(
+            "grpc, which is not bundled",
+            Map.of("otel.metrics.exporter", "otlp", "otel.exporter.otlp.protocol", "grpc"),
+            "GrpcSenderProvider"));
+  }
+
+  /** Starts {@code context} and returns its one ERROR line, the stack trace below it left out. */
+  private static String errorLineOfStart(OtelContext context, Map<String, String> settings) {
+    PrintStream stderr = System.err;
+    ByteArrayOutputStream logged = new ByteArrayOutputStream();
+    System.setErr(new PrintStream(logged, true, StandardCharsets.UTF_8));
+    try {
+      assertDoesNotThrow(() -> context.start(settings));
+    } finally {
+      System.setErr(stderr);
+    }
+    String text = logged.toString(StandardCharsets.UTF_8);
+    List<String> lines = text.lines().filter(l -> l.contains("bifromq-otel could not start")).toList();
+    assertEquals(1, lines.size(), text);
+    return lines.get(0);
   }
 
   @ParameterizedTest(name = "{0}")
   @MethodSource("badSettings")
-  void aRejectedSettingLeavesThePluginInertWithoutThrowing(String what, Map<String, String> bad) throws Exception {
+  void aRejectedSettingLeavesThePluginInertAndTheErrorLineNamesTheReason(
+      String what, Map<String, String> bad, String reason) throws Exception {
     OtelContext context = context();
     Map<String, String> settings = Ports.page(Ports.free());
     settings.putAll(bad);
-    assertDoesNotThrow(() -> context.start(settings));
+    String line = errorLineOfStart(context, settings);
+    assertTrue(line.contains(reason), line);
     assertInstanceOf(InertInstruments.class, context.instruments());
     assertDoesNotThrow(context::close);
     assertDoesNotThrow(context::close);
   }
 
   @Test
-  void aBoundPortLeavesThePluginInertWithoutThrowing() throws Exception {
+  void aBoundPortLeavesThePluginInertAndTheErrorLineNamesTheReason() throws Exception {
     try (ServerSocket taken = new ServerSocket()) {
       taken.bind(new InetSocketAddress(Ports.HOST, 0));
       OtelContext context = context();
-      assertDoesNotThrow(() -> context.start(Ports.page(taken.getLocalPort())));
+      String line = errorLineOfStart(context, Ports.page(taken.getLocalPort()));
+      assertTrue(line.contains("Address already in use"), line);
       assertInstanceOf(InertInstruments.class, context.instruments());
       assertDoesNotThrow(context::close);
     }

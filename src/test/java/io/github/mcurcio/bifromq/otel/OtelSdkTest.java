@@ -1,6 +1,7 @@
 package io.github.mcurcio.bifromq.otel;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -9,10 +10,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
@@ -72,6 +80,73 @@ class OtelSdkTest {
         assertNull(Ports.scrape(Ports.outsideAddress(), port), "and on no other");
       }
     });
+  }
+
+  /**
+   * What the loggers under {@code name} log (through java.util.logging, to the broker's output) during
+   * {@code body}. Only those: an OTLP export another test abandoned may still report its failure.
+   */
+  private static List<String> loggedDuring(String name, Executable body) {
+    List<String> logged = new CopyOnWriteArrayList<>();
+    Handler handler = new Handler() {
+      @Override
+      public void publish(LogRecord line) {
+        logged.add(line.getLoggerName() + ": " + line.getMessage());
+      }
+
+      @Override
+      public void flush() {}
+
+      @Override
+      public void close() {}
+    };
+    Logger under = Logger.getLogger(name);
+    under.addHandler(handler);
+    try {
+      assertDoesNotThrow(body);
+    } finally {
+      under.removeHandler(handler);
+    }
+    return logged;
+  }
+
+  @Test
+  void pastTheSeriesLimitTheTotalStaysExactAndNothingIsLogged() throws Exception {
+    int port = Ports.free();
+    try (OtelSdk sdk = open(Ports.page(port, "otel.java.metrics.cardinality.limit", "5"))) {
+      MeterInstruments instruments = MeterInstruments.create(sdk.meter());
+      assertEquals(List.of(), loggedDuring("io.opentelemetry.sdk.metrics.internal", () -> {
+        for (int i = 0; i < 100; i++) {
+          instruments.published("tenant-a", "user-" + i, 2);
+        }
+      }));
+      List<String> series = Ports.scrape(port).lines()
+          .filter(l -> l.startsWith("bifromq_published_messages_total{")).toList();
+      assertEquals(5, series.size(), series.toString());
+      List<String> overflow = series.stream().filter(l -> l.contains("otel_metric_overflow=\"true\"")).toList();
+      assertEquals(1, overflow.size(), series.toString());
+      assertTrue(!overflow.get(0).contains("tenant=") && !overflow.get(0).contains("user="), overflow.get(0));
+      double total = series.stream().mapToDouble(l -> Double.parseDouble(l.substring(l.lastIndexOf(' ')))).sum();
+      assertEquals(200, total, "no message is lost");
+    }
+  }
+
+  @Test
+  void aScraperThatHangsUpIsNotLogged() throws Exception {
+    int port = Ports.free();
+    try (OtelSdk sdk = open(Ports.page(port))) {
+      MeterInstruments.create(sdk.meter()).published("tenant-a", "alice", 3);
+      assertEquals(List.of(), loggedDuring("io.prometheus", () -> {
+        for (int i = 0; i < 20; i++) {
+          Socket socket = new Socket(Ports.HOST, port);
+          socket.getOutputStream().write("GET /metrics HTTP/1.1\r\nHost: x\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+          socket.setSoLinger(true, 0); // close() sends a reset
+          socket.close();
+        }
+        // Served after them, or beside the last few.
+        assertNotNull(Ports.scrape(port));
+      }));
+    }
   }
 
   private static void withSystemProperties(Map<String, String> set, Executable body) throws Exception {

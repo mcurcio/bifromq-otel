@@ -18,7 +18,7 @@ import org.slf4j.LoggerFactory;
  * catch it, but it writes an ERROR line for each one, on the delivery path, for every event.
  * The listener turns broker events into calls on {@link ActivityInstruments}.
  *
- * <p>Tracer slice mapping (every other event type is ignored):
+ * <p>The mapping (every other event type is ignored):
  *
  * <pre>
  *   DISTED (org.apache.bifromq.plugin.eventcollector.distservice.Disted)

@@ -25,7 +25,7 @@ Needs Docker Engine 28 or later (image mounts), `python3`, `curl` and `awk` on t
 |---|---|---|
 | `otel-livetest-bifromq` | `apache/bifromq:4.0.1-incubating`, unmodified | one broker |
 | `otel-livetest-k3s` | `rancher/k3s` | the Kubernetes API the logins come from |
-| `otel-livetest-mqtt`, `otel-livetest-sub` | `eclipse-mosquitto` | MQTT clients, and the reader of the page |
+| `otel-livetest-mqtt`, `otel-livetest-sub`, `otel-livetest-stalled` | `eclipse-mosquitto` | MQTT clients, the reader of the page, and clients that stall on it |
 | a short-lived one | `eclipse-temurin` (JDK) | `jcmd`, to measure the broker's memory |
 
 Logins need an auth provider. The test uses
@@ -42,7 +42,8 @@ The broker starts three times, with the same logins and the same checks on them:
   login are refused (MQTT 3.1.1 and 5); a publish reaches a subscriber.
 - **B, with it, no settings**: the broker loads exactly the two plugins and one event collector; logins
   and delivery as in A; three publishes raise that login's counter by exactly 3 on the page, read from
-  another container.
+  another container. Ten clients that each send half a request to the page and stop hold it for about
+  10 s, then it answers again; logins work meanwhile.
 - **C, with a port that is not a number**: the plugin fails at start. It logs one ERROR line that names
   the setting; the broker keeps running; logins and delivery as in A; nothing serves the page. That
   last check passes only if the same client could read the page in run B.

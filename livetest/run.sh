@@ -37,6 +37,7 @@ k3s=otel-livetest-k3s
 broker=otel-livetest-bifromq
 tools=otel-livetest-mqtt
 sub=otel-livetest-sub
+stalled=otel-livetest-stalled
 tmp_volume=otel-livetest-tmp
 namespace=livetest
 group=mqtt.mcurcio.github.io
@@ -126,6 +127,17 @@ published_is() { [ "$(published_by "$1")" = "$2" ]; }
 
 # page_gone <page output>: refused now, and served to the same client in run B.
 page_gone() { [ "${page_seen_in_b:-0}" -gt 0 ] && has "$1" 'Connection refused'; }
+
+# stall: ten requests to the page that never end, from their own container (its clients hold their
+# connections open for a minute, far longer than the page's 10 s deadline).
+stall() {
+  docker run -d --name "$stalled" --network "$net" --entrypoint sh "$mqtt_image" -c "
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+      { printf 'GET /metrics HTTP/1.1\r\nHost: x\r\nX: '; sleep 60; } | nc $broker $page_port &
+    done
+    wait" >/dev/null
+}
+page_answers() { has "$(page)" '^bifromq_published_messages_total\{'; }
 
 # probes: the login outcomes every run must share. One line per probe, the CONNACK the client got.
 probe() {
@@ -378,6 +390,14 @@ after=$(published_by writer)
 page_seen_in_b=$(page | grep -c '^bifromq_published_messages_total{' || true)
 log "  observed: writer's counter $before before the 3 publishes, $after after"
 check "B: publishing 3 messages as writer raises its counter on the page by exactly 3" same "$after" "$want"
+stall
+# Not answering is the proof that the stalled requests do hold the page, and so that its return means something.
+check "B: ten stalled requests keep the page from answering" wait_until 5 bash -c "! docker exec $tools wget -q -T 2 -O /dev/null http://$broker:$page_port/metrics"
+check "B: the broker still admits a login meanwhile" canary_ok
+# At most 4 tries of 6 s: well within the minute those clients last.
+check "B: the page answers again while those clients still hold on (its request deadline)" wait_until 4 page_answers
+check "B: those clients had not given up" running "$stalled"
+docker rm -f "$stalled" >/dev/null
 heap_b=$(measure)
 evidence <<<"$heap_b"
 heap_used_b=$(used_mb heap "$heap_b")

@@ -59,7 +59,8 @@
 
     <!-- The plugin API of the broker release the live test runs (apache/bifromq 4.0.1-incubating). -->
     <bifromq.version>4.0.1-incubating</bifromq.version>
-    <!-- pf4j and slf4j: the versions the 4.0.1 broker ships (bifromq-parent 4.0.1-incubating). -->
+    <!-- pf4j and slf4j: the versions the 4.0.1 broker ships (bifromq-parent 4.0.1-incubating).
+         Renovate leaves these and protobuf alone (renovate.json): change them with bifromq.version. -->
     <pf4j.version>3.16.1</pf4j.version>
     <slf4j.version>2.0.20</slf4j.version>
     <!-- protobuf: the version bifromq-common-type 4.0.1-incubating is built with. -->
