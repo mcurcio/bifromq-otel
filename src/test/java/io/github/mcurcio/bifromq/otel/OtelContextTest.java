@@ -86,6 +86,20 @@ class OtelContextTest {
   }
 
   @Test
+  void aConfigurationFileLeavesThePluginInertAndTheErrorLineNamesTheReason() {
+    // Read before any override applies, so set as a system property.
+    System.setProperty("otel.config.file", "/etc/otel.yaml");
+    try {
+      OtelContext context = context();
+      String line = errorLineOfStart(context, Map.of());
+      assertTrue(line.contains("Cannot autoconfigure from config file"), line);
+      assertInstanceOf(InertInstruments.class, context.instruments());
+    } finally {
+      System.clearProperty("otel.config.file");
+    }
+  }
+
+  @Test
   void aBoundPortLeavesThePluginInertAndTheErrorLineNamesTheReason() throws Exception {
     try (ServerSocket taken = new ServerSocket()) {
       taken.bind(new InetSocketAddress(Ports.HOST, 0));

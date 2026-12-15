@@ -98,6 +98,13 @@ the broker starts the plugin. An empty one counts as unset:
 Traces and logs exporters are always off: the plugin makes neither. `OTEL_PROPAGATORS` and
 `OTEL_TRACES_SAMPLER` are ignored for the same reason.
 
+**`OTEL_CONFIG_FILE` is not supported**: the library that reads OpenTelemetry's configuration files is not
+bundled. If the variable is set, for example for every program on a host, the plugin does not start, even
+with `OTEL_SDK_DISABLED=true`: there is no page and nothing is recorded, while the broker runs as usual.
+The broker's log then has one error line, `bifromq-otel could not start and records nothing`, with the cause
+`Cannot autoconfigure from config file without opentelemetry-sdk-extension-declarative-config on the classpath`.
+Unset the variable for the broker, or set it empty, and use the variables above.
+
 ## Reading the page
 
 `http://<broker>:9464/metrics`, for example as a Prometheus scrape target:

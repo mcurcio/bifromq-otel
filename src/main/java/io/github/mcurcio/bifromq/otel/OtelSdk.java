@@ -38,7 +38,10 @@ import java.util.logging.Logger;
  *       neither, so a value meant for other programs must not stop it.
  * </ul>
  *
- * Precedence, highest first: {@code overrides}, {@link #forced()}, system properties, environment,
+ * One standard variable is not supported: {@code OTEL_CONFIG_FILE}. The extension that reads the file is
+ * not bundled, so {@link #open} throws when it is set.
+ *
+ * <p>Precedence, highest first: {@code overrides}, {@link #forced()}, system properties, environment,
  * {@link #defaults()}. An empty value counts as unset, as OpenTelemetry's specification says, so the
  * default applies. {@code OTEL_SDK_DISABLED=true} is OpenTelemetry's own off switch: {@link
  * #open} then returns an SDK whose meter records nothing and binds no port.
