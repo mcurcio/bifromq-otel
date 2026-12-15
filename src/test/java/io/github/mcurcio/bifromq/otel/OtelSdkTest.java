@@ -58,11 +58,13 @@ class OtelSdkTest {
   }
 
   @Test
-  void tracesAndLogsExportersSetInSystemPropertiesNeverFailOpen() throws Exception {
-    // Built, either would fail: no gRPC sender is bundled. The plugin makes neither, so it forces both off.
+  void settingsForTracesAndLogsNeverFailOpen() throws Exception {
+    // Each would: no gRPC sender, b3 propagator or such sampler is bundled. The plugin uses none of them.
     Map<String, String> set = Map.of(
         "otel.traces.exporter", "otlp",
         "otel.logs.exporter", "otlp",
+        "otel.propagators", "b3",
+        "otel.traces.sampler", "nope",
         "otel.exporter.otlp.protocol", "grpc");
     withSystemProperties(set, () -> {
       int port = Ports.free();

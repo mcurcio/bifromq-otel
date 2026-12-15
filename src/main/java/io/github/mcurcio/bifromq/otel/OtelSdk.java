@@ -20,7 +20,7 @@ import java.util.logging.Logger;
  * One running OpenTelemetry SDK and its metrics exporter: the plugin's only adapter to the SDK
  * and the network. Configured by OpenTelemetry's own environment autoconfiguration ({@code
  * AutoConfiguredOpenTelemetrySdk}), so every standard {@code OTEL_*} variable and {@code otel.*}
- * system property means what the OpenTelemetry docs say, with five differences, all written in
+ * system property means what the OpenTelemetry docs say, with six differences, all written in
  * {@link #defaults()} and {@link #forced()} and nowhere else:
  *
  * <ul>
@@ -32,7 +32,9 @@ import java.util.logging.Logger;
  *       protocol bundled ({@code grpc} fails at start, so the plugin stays inert);
  *   <li>{@code otel.service.name} defaults to {@code bifromq};
  *   <li>{@code otel.traces.exporter} and {@code otel.logs.exporter} are always {@code none}: the
- *       plugin makes no traces or logs.
+ *       plugin makes no traces or logs;
+ *   <li>{@code otel.propagators} and {@code otel.traces.sampler} are fixed too: the plugin uses
+ *       neither, so a value meant for other programs must not stop it.
  * </ul>
  *
  * Precedence, highest first: {@code overrides}, {@link #forced()}, system properties, environment,
@@ -164,7 +166,9 @@ final class OtelSdk implements AutoCloseable {
   static Map<String, String> forced() {
     return Map.of(
         "otel.traces.exporter", "none",
-        "otel.logs.exporter", "none");
+        "otel.logs.exporter", "none",
+        "otel.propagators", "none",
+        "otel.traces.sampler", "always_off");
   }
 
   /** The meter every instrument is made on (scope {@link #SCOPE_NAME}, the plugin's version). */

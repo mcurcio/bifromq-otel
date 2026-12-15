@@ -95,7 +95,8 @@ the broker starts the plugin:
 | `OTEL_JAVA_METRICS_CARDINALITY_LIMIT` | `2000` | most series per metric, the overflow series included. See [the series limit](#the-series-limit) |
 | `OTEL_SERVICE_NAME` | `bifromq` | the `service.name` resource attribute |
 
-Traces and logs exporters are always off: the plugin makes neither.
+Traces and logs exporters are always off: the plugin makes neither. `OTEL_PROPAGATORS` and
+`OTEL_TRACES_SAMPLER` are ignored for the same reason.
 
 ## Reading the page
 
