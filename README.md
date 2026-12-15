@@ -83,7 +83,10 @@ The broker needs no setting: it finds the listener by itself. Its log then says
 ## Configuration
 
 Standard OpenTelemetry SDK environment variables (or `otel.*` system properties), read once when
-the broker starts the plugin. An empty one counts as unset:
+the broker starts the plugin. Where the table gives a default of the plugin's own (exporter, page host and
+port, OTLP protocol, service name), an empty variable gets that default. Leave any other variable out rather
+than empty: with the `otlp` exporter, for one, an empty `OTEL_EXPORTER_OTLP_ENDPOINT` keeps the plugin from
+starting.
 
 | Variable | Default here | Meaning |
 |---|---|---|
@@ -120,7 +123,7 @@ scrape_configs:
 Each broker counts only what it handled, and from zero after a restart. In a cluster, scrape every
 broker and add them up: `sum by (user) (rate(bifromq_published_messages_total[5m]))`.
 
-`/metrics` is the only path. OpenTelemetry's own page also has `/-/healthy`; here a probe on it gets a
+The page has `/metrics` only. OpenTelemetry's own page also has `/-/healthy`; here a probe on it gets a
 404 and fails, so point a probe at `/metrics`.
 
 The page answers in the text, OpenMetrics and protobuf formats, with gzip on request, always with every

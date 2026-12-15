@@ -79,8 +79,9 @@ starts, `OtelSdk` stops that page and puts a `MetricsPage` on the same address. 
 OpenTelemetry's: its reader collects and converts the metrics, and the Prometheus client writes them.
 
 So the plugin departs from OpenTelemetry in four ways: those defaults and forced values, the page it serves
-itself (`/metrics` only), the SDK logger it turns off, and the parts it does not bundle (OTLP over gRPC, and
-the configuration files of `OTEL_CONFIG_FILE`, which leave the plugin inert).
+itself (`/metrics` only), the SDK logger it turns off, and the parts it does not bundle (OTLP over gRPC, the
+console exporter, and the configuration files of `OTEL_CONFIG_FILE`); a setting that asks for one of those
+leaves the plugin inert.
 
 ## The jar and the image
 
