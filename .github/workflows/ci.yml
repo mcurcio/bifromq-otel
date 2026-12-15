@@ -41,6 +41,7 @@ jobs:
           node-version-file: .nvmrc
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: node scripts/check-release-config.mjs
+      - run: scripts/test-recover-release.sh
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build the image (runs every unit test)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -104,8 +105,8 @@ jobs:
     permissions:
       contents: write
     outputs:
-      version: ${{ steps.release.outputs.version }}
-      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version || steps.recovered.outputs.version }}
+      tag: ${{ steps.release.outputs.tag || steps.recovered.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -125,19 +126,29 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           BUILDX_CACHE_FROM: type=gha,scope=build
         run: npx --no-install semantic-release
+      # This run may have released the commit already and then failed, at the upload below for example. Run again,
+      # semantic-release finds nothing to release; this step finds the version, so its image is still pushed.
+      - name: A version this commit already has
+        id: recovered
+        if: steps.release.outputs.version == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILDX_CACHE_FROM: type=gha,scope=build
+        run: scripts/recover-release.sh
       # The release's jar, its SHA256SUMS and the plugin descriptor, for the image job: the image is made from these
-      # files, not a second build.
-      - if: steps.release.outputs.version != ''
+      # files, not a second build. A run that is run again may have uploaded them before, hence overwrite.
+      - if: steps.release.outputs.version != '' || steps.recovered.outputs.version != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-assets
           path: dist/
+          overwrite: true
           if-no-files-found: error
           retention-days: 14
 
   # The image, pushed after the release job on every push to main: tagged `sha-<commit>`, `main` while this commit is
   # still main's newest (an older run that ends late, or is run again, must not move the tag back), and on a release
-  # also `<version>`. If this job fails, re-run the failed jobs, not all jobs: see CONTRIBUTING.md. The image is built
+  # also `<version>`. If this job fails, run it again: see CONTRIBUTING.md. The image is built
   # from the commit the release tagged, checked out by the tag, which must be the pushed commit this run tested. On a
   # release the jar is the release's asset (checked against its SHA256SUMS); otherwise the build stage builds it
   # natively, on $BUILDPLATFORM. Either way the jar is the same for every platform and the final stage only copies it,

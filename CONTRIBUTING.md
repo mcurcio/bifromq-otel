@@ -15,8 +15,8 @@ livetest/run.sh
 ```
 
 The scripts also use `python3`, `curl`, `unzip` and `awk`. CI (`.github/workflows/ci.yml`) runs the
-same on every pull request, plus actionlint, shellcheck and a check of the release rules
-(`scripts/check-release-config.mjs`).
+same on every pull request, plus actionlint, shellcheck, a check of the release rules
+(`scripts/check-release-config.mjs`) and a test of the release's recovery (`scripts/test-recover-release.sh`).
 
 ## Rules the code keeps
 
@@ -60,15 +60,18 @@ a login. Until then nobody else can install the plugin from its image.
 
 ### When the release job failed
 
+Use **Re-run failed jobs**. If the version's tag and its GitHub Release both exist, the second run finds them
+(`scripts/recover-release.sh`), and the image is made from the release's own jar.
+
 The job tags the version first and writes the GitHub Release after that. If it fails in between, the tag
-exists without a release, and running the job again finds nothing to release. If the version's tag exists
-but its GitHub Release does not, or is still a draft, delete the draft and the tag
-(`git push origin :refs/tags/v<version>`), then use **Re-run failed jobs**. If `main` has moved on since,
-the next merge makes the release instead.
+exists without a published release, and running the job again stops with an error that says so. Then delete
+the draft release, if there is one, and the tag (`git push origin :refs/tags/v<version>`), and use
+**Re-run failed jobs**. If `main` has moved on since, the next merge makes the release instead.
 
 ### When a release's image was not pushed
 
-The image job runs after the version is tagged. If it fails, use **Re-run failed jobs** on that run,
-within 14 days (it needs the jar the run kept). Do not use **Re-run all jobs**: the version is already
-tagged, so the release job finds nothing to release and the versioned image is not pushed. If either is
-too late, merge another `fix:`; its release carries everything before it.
+The image job runs after the version is tagged. If it fails, use **Re-run failed jobs** on that run. After
+14 days the jar the run kept is gone: use **Re-run all jobs** then, which takes the jar from the GitHub
+Release. Once GitHub no longer lets you run it again (30 days), merge another `fix:`; its release carries
+everything before it. Running a run again whose image was pushed pushes the version's image again: the same
+jar, under a new digest.

@@ -108,6 +108,7 @@ the configuration files of `OTEL_CONFIG_FILE`, which leave the plugin inert).
 | what the jar and image hold | `scripts/smoke.sh` |
 | logins and delivery are the same without the plugin, with it, and after a failed start | `livetest/run.sh`, in the official broker ([livetest/README.md](../livetest/README.md)) |
 | commit types give the documented releases | `scripts/check-release-config.mjs` |
+| a release job that failed after the release, run again, still gives the image its version and jar | `scripts/test-recover-release.sh` |
 
 ## Costs
 
