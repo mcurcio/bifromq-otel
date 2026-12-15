@@ -138,9 +138,10 @@ jobs:
   # The image, pushed after the release job on every push to main: tagged `sha-<commit>`, `main` while this commit is
   # still main's newest (an older run that ends late, or is run again, must not move the tag back), and on a release
   # also `<version>`. If this job fails, re-run the failed jobs, not all jobs: see CONTRIBUTING.md. The image is built
-  # from the commit the release tagged, checked out by the tag, which must be the pushed commit this run tested. On a release the jar is the release's asset
-  # (checked against its SHA256SUMS); otherwise the build stage builds it natively, on $BUILDPLATFORM. Either way the
-  # jar is the same for every platform and the final stage only copies it, so no emulation is needed.
+  # from the commit the release tagged, checked out by the tag, which must be the pushed commit this run tested. On a
+  # release the jar is the release's asset (checked against its SHA256SUMS); otherwise the build stage builds it
+  # natively, on $BUILDPLATFORM. Either way the jar is the same for every platform and the final stage only copies it,
+  # so no emulation is needed.
   image:
     name: Image
     needs: [release]

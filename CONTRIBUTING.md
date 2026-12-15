@@ -47,9 +47,24 @@ lives only in the tag.
 | `build(deps):` (a dependency the jar bundles) | patch |
 | `docs:`, `test:`, `ci:`, `chore:`, `refactor:` | none |
 
-A squash merge keeps only the pull request's title as the commit message, so write the title as
-a Conventional Commit too. Renaming a metric or an attribute breaks the dashboards that read it: it is
+A squash merge can take the pull request's title as the first line, so write the title as a Conventional
+Commit too. Its body keeps the message of every commit on the branch, so a `BREAKING CHANGE:` footer in
+any of them makes the release major. Renaming a metric or an attribute breaks the dashboards that read it: it is
 a breaking change.
+
+### The first release
+
+GitHub makes a new container package private. After the first run on `main` has pushed the image, an owner
+makes the package public (the package's settings on GitHub) and checks that `docker pull` works without
+a login. Until then nobody else can install the plugin from its image.
+
+### When the release job failed
+
+The job tags the version first and writes the GitHub Release after that. If it fails in between, the tag
+exists without a release, and running the job again finds nothing to release. If the version's tag exists
+but its GitHub Release does not, or is still a draft, delete the draft and the tag
+(`git push origin :refs/tags/v<version>`), then use **Re-run failed jobs**. If `main` has moved on since,
+the next merge makes the release instead.
 
 ### When a release's image was not pushed
 
