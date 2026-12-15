@@ -1,0 +1,20 @@
+# Broker settings for the live test (run.sh mounts this over conf/standalone.yml).
+# Only what differs from the broker's defaults. The logins come from bifromq-k8s, so its auth provider
+# and setting provider are named as its README requires (the protocol switches it needs are JVM options,
+# EXTRA_JVM_OPTS in run.sh). bifromq-otel needs nothing here: the broker finds its event listener on its
+# own, and its settings are OTEL_* environment variables.
+authProviderFQN: "io.github.mcurcio.bifromq.k8s.MqttLoginAuthProvider"
+settingProviderFQN: "io.github.mcurcio.bifromq.k8s.MqttLoginSettingProvider"
+
+mqttServiceConfig:
+  server:
+    tcpListener:
+      port: 1883
+
+# Required: the broker refuses to start without a cluster environment name.
+clusterConfig:
+  env: "livetest"
+
+# Off: the broker's HTTP API (port 8091, on by default) asks for no login.
+apiServerConfig:
+  enable: false

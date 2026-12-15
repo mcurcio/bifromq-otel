@@ -1,0 +1,71 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigestsToSemver",
+    "docker:pinDigests",
+    "customManagers:githubActionsVersions"
+  ],
+  "semanticCommits": "enabled",
+  "semanticCommitType": "chore",
+  "semanticCommitScope": "deps",
+  "rangeStrategy": "pin",
+  "packageRules": [
+    {
+      "description": "A Maven dependency the jar does not bundle is supplied by the broker or used only to build and test, so its update releases nothing. Said here because config:recommended gives such updates fix(deps), a patch release.",
+      "matchManagers": [
+        "maven"
+      ],
+      "semanticCommitType": "chore"
+    },
+    {
+      "description": "The jar bundles the OpenTelemetry and Prometheus client libraries, so their updates ship as a patch release (build(deps), see .releaserc.json).",
+      "matchManagers": [
+        "maven"
+      ],
+      "matchPackageNames": [
+        "io.opentelemetry:**",
+        "io.prometheus:**"
+      ],
+      "semanticCommitType": "build"
+    },
+    {
+      "description": "The broker supplies these, so the tests use its versions: change them by hand with bifromq.version.",
+      "matchPackageNames": [
+        "org.pf4j:pf4j",
+        "org.slf4j:**",
+        "com.google.protobuf:protobuf-java"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "The broker's plugin API and the live test's broker image move together in one pull request, so the live test checks the new pair.",
+      "matchPackageNames": [
+        "org.apache.bifromq:**",
+        "apache/bifromq"
+      ],
+      "groupName": "BifroMQ"
+    },
+    {
+      "description": "The OpenTelemetry stable and alpha BOMs are released together and must match; its Prometheus exporter uses the Prometheus client.",
+      "matchPackageNames": [
+        "io.opentelemetry:**",
+        "io.prometheus:**"
+      ],
+      "groupName": "OpenTelemetry"
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Images pinned by tag and digest in the live test (name=repo:tag@sha256:digest).",
+      "managerFilePatterns": [
+        "/^livetest/run\\.sh$/"
+      ],
+      "matchStrings": [
+        "_image=(?<depName>[a-z0-9./-]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
+      ],
+      "datasourceTemplate": "docker"
+    }
+  ]
+}

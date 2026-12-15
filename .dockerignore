@@ -1,0 +1,7 @@
+target/
+dist/
+livetest/
+node_modules/
+.git/
+.github/
+docs/
