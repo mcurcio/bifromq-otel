@@ -56,22 +56,22 @@ fail() {
 
 git_ tag not-a-version
 run missing
-[ "$status" = 0 ] && [ -z "$outputs" ] && [ ! -e "$work/repo/dist" ] || fail "a commit without a version tag recovers nothing"
+[[ $status = 0 && -z $outputs && ! -e $work/repo/dist ]] || fail "a commit without a version tag recovers nothing"
 
 git_ tag v1.2.3
 run false
-[ "$status" = 0 ] && [ "$outputs" = $'version=1.2.3\ntag=v1.2.3' ] || fail "a released commit gives its version and tag"
+[[ $status = 0 && $outputs = $'version=1.2.3\ntag=v1.2.3' ]] || fail "a released commit gives its version and tag"
 [ "$(cat "$work/repo/dist/bifromq-otel-1.2.3.jar" "$work/repo/dist/SHA256SUMS")" = $'published\npublished' ] ||
   fail "dist/ holds the published jar and checksum, not the rebuilt ones"
 [ "$(cat "$work/repo/dist/plugin.properties")" = plugin.version=1.2.3 ] || fail "dist/ holds the descriptor"
 
 for release in true missing; do
   run "$release"
-  [ "$status" != 0 ] && [ -z "$outputs" ] || fail "a tag whose release is $release stops the job"
+  [[ $status != 0 && -z $outputs ]] || fail "a tag whose release is $release stops the job"
 done
 
 git_ commit -q --allow-empty -m "next"
 run false
-[ "$status" = 0 ] && [ -z "$outputs" ] || fail "the next commit is not taken for the released one"
+[[ $status = 0 && -z $outputs ]] || fail "the next commit is not taken for the released one"
 
 echo "OK: a released commit is recovered, and nothing else is"
