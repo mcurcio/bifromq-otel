@@ -27,7 +27,7 @@ set -euo pipefail
 case "$1 $2 $3" in
   "release view v1.2.3") echo "$RELEASE" ;;
   "release download v1.2.3")
-    [[ " $* " == *" --clobber "* && " $* " == *" --dir dist "* ]]
+    [[ " $* " == *" --clobber "* && " $* " == *" --dir dist "* ]] || exit 1
     echo published >dist/bifromq-otel-1.2.3.jar
     echo published >dist/SHA256SUMS ;;
   *) echo "unexpected: gh $*" >&2; exit 1 ;;
