@@ -1,0 +1,350 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  bifromq-otel: one shaded pf4j jar (target/bifromq-otel.jar) holding one BifroMQ event collector
+  that counts broker activity with the OpenTelemetry SDK and serves it through a standard OTel
+  metrics exporter (a Prometheus page by default, or OTLP). Built and tested inside the
+  multi-stage Dockerfile beside this file (no host toolchain needed).
+
+  The version is never committed: a build is handed it as -Drevision=<version> (the Dockerfile's
+  VERSION build argument); without one it is 0.0.0-SNAPSHOT.
+
+  Every version is pinned exactly. The BifroMQ plugin API, pf4j and slf4j are `provided`: the
+  broker supplies them (its class loader sends org.apache.bifromq.plugin., org.apache.bifromq.type.,
+  com.google.protobuf. and io.micrometer.core. to the parent, and pf4j sends org.pf4j. there).
+  The OpenTelemetry SDK and the Prometheus client are bundled and relocated under
+  io.github.mcurcio.bifromq.otel.shaded, so they never meet another copy in the broker's JVM.
+
+  The plugin's identity (plugin.id, plugin.class) has one home, the properties below: the jar's
+  manifest and the image's plugin.properties are both written from them.
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <groupId>io.github.mcurcio</groupId>
+  <artifactId>bifromq-otel</artifactId>
+  <version>${revision}</version>
+  <packaging>jar</packaging>
+
+  <name>bifromq-otel</name>
+  <description>A BifroMQ plugin that counts broker activity with OpenTelemetry and serves it as Prometheus metrics or OTLP.</description>
+  <url>https://github.com/mcurcio/bifromq-otel</url>
+  <licenses>
+    <license>
+      <name>Apache-2.0</name>
+      <url>https://www.apache.org/licenses/LICENSE-2.0</url>
+    </license>
+  </licenses>
+  <developers>
+    <developer>
+      <id>mcurcio</id>
+      <name>Matt Curcio</name>
+    </developer>
+  </developers>
+  <scm>
+    <url>https://github.com/mcurcio/bifromq-otel</url>
+  </scm>
+
+  <properties>
+    <revision>0.0.0-SNAPSHOT</revision>
+    <maven.compiler.release>17</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+
+    <!-- The plugin's identity: the one home of what the manifest and plugin.properties say. -->
+    <plugin.id>bifromq-otel</plugin.id>
+    <plugin.class>io.github.mcurcio.bifromq.otel.BifromqOtelPlugin</plugin.class>
+    <plugin.provider>Matt Curcio</plugin.provider>
+
+    <!-- The plugin API of the broker release the live test runs (apache/bifromq 4.0.1-incubating). -->
+    <bifromq.version>4.0.1-incubating</bifromq.version>
+    <!-- pf4j and slf4j: the versions the 4.0.1 broker ships (bifromq-parent 4.0.1-incubating). -->
+    <pf4j.version>3.16.1</pf4j.version>
+    <slf4j.version>2.0.20</slf4j.version>
+    <!-- protobuf: the version bifromq-common-type 4.0.1-incubating is built with. -->
+    <protobuf.version>4.36.2</protobuf.version>
+    <opentelemetry.version>1.69.0</opentelemetry.version>
+    <opentelemetry-alpha.version>1.69.0-alpha</opentelemetry-alpha.version>
+    <junit.version>6.1.3</junit.version>
+    <surefire.version>3.6.1</surefire.version>
+
+    <shaded.prefix>io.github.mcurcio.bifromq.otel.shaded</shaded.prefix>
+  </properties>
+
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>io.opentelemetry</groupId>
+        <artifactId>opentelemetry-bom</artifactId>
+        <version>${opentelemetry.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>io.opentelemetry</groupId>
+        <artifactId>opentelemetry-bom-alpha</artifactId>
+        <version>${opentelemetry-alpha.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>org.junit</groupId>
+        <artifactId>junit-bom</artifactId>
+        <version>${junit.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+
+  <dependencies>
+    <!-- The broker's plugin API (provided by the broker). -->
+    <dependency>
+      <groupId>org.apache.bifromq</groupId>
+      <artifactId>bifromq-plugin-main</artifactId>
+      <version>${bifromq.version}</version>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.bifromq</groupId>
+      <artifactId>bifromq-plugin-context</artifactId>
+      <version>${bifromq.version}</version>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.bifromq</groupId>
+      <artifactId>bifromq-plugin-event-collector</artifactId>
+      <version>${bifromq.version}</version>
+      <scope>provided</scope>
+    </dependency>
+    <!-- The broker's event payload types (ClientInfo, PublisherMessagePack) and their protobuf
+         runtime: read by the listener, supplied by the broker. -->
+    <dependency>
+      <groupId>org.apache.bifromq</groupId>
+      <artifactId>bifromq-common-type</artifactId>
+      <version>${bifromq.version}</version>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.google.protobuf</groupId>
+      <artifactId>protobuf-java</artifactId>
+      <version>${protobuf.version}</version>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.pf4j</groupId>
+      <artifactId>pf4j</artifactId>
+      <version>${pf4j.version}</version>
+      <scope>provided</scope>
+    </dependency>
+    <!-- Declared provided so the shaded jar never carries it: logging resolves to the broker's
+         log4j binding. -->
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>slf4j-api</artifactId>
+      <version>${slf4j.version}</version>
+      <scope>provided</scope>
+    </dependency>
+
+    <!-- The OpenTelemetry SDK, configured from the standard OTEL_* environment. -->
+    <dependency>
+      <groupId>io.opentelemetry</groupId>
+      <artifactId>opentelemetry-sdk-extension-autoconfigure</artifactId>
+    </dependency>
+    <!-- OTEL_METRICS_EXPORTER=prometheus (this plugin's default): a page served on the
+         exporter's own thread (com.sun.net.httpserver, no extra libraries). -->
+    <dependency>
+      <groupId>io.opentelemetry</groupId>
+      <artifactId>opentelemetry-exporter-prometheus</artifactId>
+    </dependency>
+    <!-- OTEL_METRICS_EXPORTER=otlp: over the JDK's own HTTP client (http/protobuf), so no okhttp
+         and no Kotlin runtime in the broker's JVM. -->
+    <dependency>
+      <groupId>io.opentelemetry</groupId>
+      <artifactId>opentelemetry-exporter-otlp</artifactId>
+      <exclusions>
+        <exclusion>
+          <groupId>io.opentelemetry</groupId>
+          <artifactId>opentelemetry-exporter-sender-okhttp</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>io.opentelemetry</groupId>
+      <artifactId>opentelemetry-exporter-sender-jdk</artifactId>
+    </dependency>
+
+    <!-- Tests -->
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <!-- Named (JUnit's advice for Maven) so dependency:go-offline downloads it; surefire would
+         otherwise fetch it when the tests run. Its version comes from junit-bom. -->
+    <dependency>
+      <groupId>org.junit.platform</groupId>
+      <artifactId>junit-platform-launcher</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <!-- InMemoryMetricReader, for the instruments' series contract tests. -->
+    <dependency>
+      <groupId>io.opentelemetry</groupId>
+      <artifactId>opentelemetry-sdk-testing</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <finalName>bifromq-otel</finalName>
+
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-clean-plugin</artifactId>
+        <version>3.5.0</version>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-resources-plugin</artifactId>
+        <version>3.5.0</version>
+        <executions>
+          <!-- target/plugin/plugin.properties: the descriptor pf4j reads from the image's plugin
+               directory (src/main/plugin, filtered from the plugin.* properties above). -->
+          <execution>
+            <id>plugin-descriptor</id>
+            <phase>process-resources</phase>
+            <goals>
+              <goal>copy-resources</goal>
+            </goals>
+            <configuration>
+              <outputDirectory>${project.build.directory}/plugin</outputDirectory>
+              <resources>
+                <resource>
+                  <directory>${project.basedir}/src/main/plugin</directory>
+                  <filtering>true</filtering>
+                </resource>
+              </resources>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <version>3.16.0</version>
+        <configuration>
+          <compilerArgs>
+            <arg>-Xlint:all,-processing</arg>
+          </compilerArgs>
+          <!-- pf4j's processor writes META-INF/extensions.idx from the @Extension classes. -->
+          <annotationProcessorPaths>
+            <path>
+              <groupId>org.pf4j</groupId>
+              <artifactId>pf4j</artifactId>
+              <version>${pf4j.version}</version>
+            </path>
+          </annotationProcessorPaths>
+          <annotationProcessors>
+            <annotationProcessor>org.pf4j.processor.ExtensionAnnotationProcessor</annotationProcessor>
+          </annotationProcessors>
+        </configuration>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <version>${surefire.version}</version>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-jar-plugin</artifactId>
+        <version>3.5.1</version>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-install-plugin</artifactId>
+        <version>3.2.0</version>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-deploy-plugin</artifactId>
+        <version>3.2.0</version>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-shade-plugin</artifactId>
+        <version>3.6.2</version>
+        <executions>
+          <execution>
+            <phase>package</phase>
+            <goals>
+              <goal>shade</goal>
+            </goals>
+            <configuration>
+              <shadedArtifactAttached>false</shadedArtifactAttached>
+              <createDependencyReducedPom>false</createDependencyReducedPom>
+              <artifactSet>
+                <!-- Supplied by the broker or not needed; `provided` already keeps the first
+                     four out, this is the backstop. -->
+                <excludes>
+                  <exclude>org.slf4j:*</exclude>
+                  <exclude>org.pf4j:*</exclude>
+                  <exclude>org.apache.bifromq:*</exclude>
+                  <exclude>com.google.protobuf:*</exclude>
+                  <exclude>io.micrometer:*</exclude>
+                  <exclude>io.netty:*</exclude>
+                  <exclude>com.squareup.okhttp3:*</exclude>
+                  <exclude>com.squareup.okio:*</exclude>
+                  <exclude>org.jetbrains.kotlin:*</exclude>
+                </excludes>
+              </artifactSet>
+              <relocations>
+                <!-- Every bundled library moves under the plugin's own package. -->
+                <relocation>
+                  <pattern>io.opentelemetry</pattern>
+                  <shadedPattern>${shaded.prefix}.io.opentelemetry</shadedPattern>
+                </relocation>
+                <relocation>
+                  <pattern>io.prometheus</pattern>
+                  <shadedPattern>${shaded.prefix}.io.prometheus</shadedPattern>
+                </relocation>
+              </relocations>
+              <filters>
+                <filter>
+                  <artifact>*:*</artifact>
+                  <excludes>
+                    <exclude>module-info.class</exclude>
+                    <exclude>META-INF/versions/*/module-info.class</exclude>
+                    <exclude>META-INF/*.SF</exclude>
+                    <exclude>META-INF/*.DSA</exclude>
+                    <exclude>META-INF/*.RSA</exclude>
+                    <exclude>META-INF/*.EC</exclude>
+                    <exclude>META-INF/jandex.idx</exclude>
+                    <!-- OSGi metadata: a second MANIFEST.MF, never read here. -->
+                    <exclude>META-INF/versions/*/OSGI-INF/**</exclude>
+                  </excludes>
+                </filter>
+              </filters>
+              <transformers>
+                <!-- The SDK finds its exporters through ServiceLoader: merge every
+                     META-INF/services file and rename it to the relocated interface. -->
+                <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+                <transformer implementation="org.apache.maven.plugins.shade.resource.ApacheNoticeResourceTransformer"/>
+                <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                  <manifestEntries>
+                    <Plugin-Id>${plugin.id}</Plugin-Id>
+                    <Plugin-Class>${plugin.class}</Plugin-Class>
+                    <Plugin-Version>${project.version}</Plugin-Version>
+                    <Plugin-Provider>${plugin.provider}</Plugin-Provider>
+                    <Plugin-Description>${project.description}</Plugin-Description>
+                  </manifestEntries>
+                </transformer>
+              </transformers>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

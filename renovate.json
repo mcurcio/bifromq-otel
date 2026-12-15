@@ -1,0 +1,49 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigestsToSemver",
+    "docker:pinDigests"
+  ],
+  "semanticCommits": "enabled",
+  "semanticCommitType": "chore",
+  "semanticCommitScope": "deps",
+  "rangeStrategy": "pin",
+  "packageRules": [
+    {
+      "description": "The jar bundles the Maven dependencies, so their updates ship as a patch release (build(deps), see .releaserc.json).",
+      "matchManagers": [
+        "maven"
+      ],
+      "semanticCommitType": "build"
+    },
+    {
+      "description": "The broker's plugin API and the live test's broker image move together in one pull request, so the live test checks the new pair.",
+      "matchPackageNames": [
+        "org.apache.bifromq:**",
+        "apache/bifromq"
+      ],
+      "groupName": "BifroMQ"
+    },
+    {
+      "description": "The OpenTelemetry stable and alpha BOMs are released together and must match.",
+      "matchPackageNames": [
+        "io.opentelemetry:**"
+      ],
+      "groupName": "OpenTelemetry"
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Images pinned by tag and digest in the live test (name=repo:tag@sha256:digest).",
+      "managerFilePatterns": [
+        "/^livetest/run\\.sh$/"
+      ],
+      "matchStrings": [
+        "_image=(?<depName>[a-z0-9./-]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
+      ],
+      "datasourceTemplate": "docker"
+    }
+  ]
+}
