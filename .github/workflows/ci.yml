@@ -15,6 +15,7 @@ permissions:
 
 # Exact tool versions, one place each. Actions are pinned by full commit sha (tag in the comment).
 env:
+  # renovate: datasource=github-releases depName=rhysd/actionlint
   ACTIONLINT_VERSION: v1.7.12
   IMAGE_NAME: bifromq-otel
 
@@ -34,6 +35,12 @@ jobs:
       # which verifies the module against the Go checksum database.
       - run: go run "github.com/rhysd/actionlint/cmd/actionlint@${ACTIONLINT_VERSION}"
       - run: shellcheck scripts/*.sh livetest/run.sh
+      # The release tools as the release job installs them: a broken update of one, or of a release rule, fails here.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node scripts/check-release-config.mjs
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build the image (runs every unit test)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -86,6 +93,7 @@ jobs:
     needs: [build, livetest]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     concurrency:
       group: release
       cancel-in-progress: false
@@ -127,9 +135,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # The image, pushed after the release job on every push to main: tagged `main` and `sha-<commit>`, and on a release
-  # also `<version>`. It is built from the commit the release tagged, checked out by the tag, which must be the pushed
-  # commit this run tested. On a release the jar is the release's asset
+  # The image, pushed after the release job on every push to main: tagged `sha-<commit>`, `main` while this commit is
+  # still main's newest (an older run that ends late, or is run again, must not move the tag back), and on a release
+  # also `<version>`. If this job fails, re-run the failed jobs, not all jobs: see CONTRIBUTING.md. The image is built
+  # from the commit the release tagged, checked out by the tag, which must be the pushed commit this run tested. On a release the jar is the release's asset
   # (checked against its SHA256SUMS); otherwise the build stage builds it natively, on $BUILDPLATFORM. Either way the
   # jar is the same for every platform and the final stage only copies it, so no emulation is needed.
   image:
@@ -181,6 +190,13 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
+      - name: Is this commit still main's newest
+        id: newest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$head" = "$GITHUB_SHA" ]; then echo "main=true"; else echo "main=false"; fi >> "$GITHUB_OUTPUT"
       - name: Tags and labels
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
@@ -188,7 +204,7 @@ jobs:
           images: ${{ steps.name.outputs.image }}
           flavor: latest=false
           tags: |
-            type=raw,value=main
+            type=raw,value=main,enable=${{ steps.newest.outputs.main }}
             type=raw,value=sha-${{ github.sha }}
             type=raw,value=${{ needs.release.outputs.version }},enable=${{ needs.release.outputs.version != '' }}
       - name: Build and push

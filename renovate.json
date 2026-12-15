@@ -3,7 +3,8 @@
   "extends": [
     "config:recommended",
     "helpers:pinGitHubActionDigestsToSemver",
-    "docker:pinDigests"
+    "docker:pinDigests",
+    "customManagers:githubActionsVersions"
   ],
   "semanticCommits": "enabled",
   "semanticCommitType": "chore",
@@ -11,11 +12,23 @@
   "rangeStrategy": "pin",
   "packageRules": [
     {
-      "description": "The jar bundles the Maven dependencies, so their updates ship as a patch release (build(deps), see .releaserc.json).",
+      "description": "The jar bundles the OpenTelemetry libraries, so their updates ship as a patch release (build(deps), see .releaserc.json). Every other Maven dependency is supplied by the broker or used only to build and test.",
       "matchManagers": [
         "maven"
       ],
+      "matchPackageNames": [
+        "io.opentelemetry:**"
+      ],
       "semanticCommitType": "build"
+    },
+    {
+      "description": "The broker supplies these, so the tests use its versions: change them by hand with bifromq.version.",
+      "matchPackageNames": [
+        "org.pf4j:pf4j",
+        "org.slf4j:**",
+        "com.google.protobuf:protobuf-java"
+      ],
+      "enabled": false
     },
     {
       "description": "The broker's plugin API and the live test's broker image move together in one pull request, so the live test checks the new pair.",

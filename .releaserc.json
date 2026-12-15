@@ -6,7 +6,10 @@
       "@semantic-release/commit-analyzer",
       {
         "preset": "conventionalcommits",
-        "releaseRules": [{ "type": "build", "scope": "deps", "release": "patch" }]
+        "releaseRules": [
+          { "breaking": true, "release": "major" },
+          { "type": "build", "scope": "deps", "release": "patch" }
+        ]
       }
     ],
     [

@@ -3,9 +3,6 @@
   "private": true,
   "description": "Release tooling only (semantic-release, see .releaserc.json); the plugin itself is Java (pom.xml)",
   "license": "Apache-2.0",
-  "engines": {
-    "node": ">=24"
-  },
   "devDependencies": {
     "@semantic-release/commit-analyzer": "13.0.1",
     "@semantic-release/exec": "7.1.0",
