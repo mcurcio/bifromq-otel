@@ -110,6 +110,35 @@ stopped() { ! running "$1"; }
 is_ready() { [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$status_port/ready" || true)" = 200 ]; }
 canary_ok() { mq mosquitto_pub -h "$broker" -V mqttv311 -i canary -u canary -P "$(password canary)" -t canary/up -m up; }
 
+# wait_subscriptions <run>: waits until the broker grants the canary a subscription. A fresh broker makes
+# its session store and its subscription store separately, each after its own random delay, so it can
+# accept logins for many seconds while it still refuses every subscription. Over MQTT 5 that refusal is
+# 128 and "not allowed" is 135: only 128, or no answer, is waited on. The filter is new each time: the
+# broker can refuse one that another client is just leaving.
+wait_subscriptions() {
+  local run=$1 refused=0 i out code
+  for ((i = 0; i < 90; i++)); do
+    out=$(mq mosquitto_sub -d -E -W 5 -V 5 -h "$broker" -i canary -u canary -P "$(password canary)" \
+      -t "canary/ready/$i" 2>&1) || true
+    code=$(sed -n -E 's/.*Subscribed \(mid: 1\): ([0-9]+).*/\1/p' <<<"$out" | head -1)
+    case "$code" in
+      0)
+        log "run $run: subscriptions granted after $refused refusals"
+        return 0
+        ;;
+      128) refused=$((refused + 1)) ;;
+      '') ;;
+      *)
+        log "run $run: the broker answered the canary's subscription with $code"
+        return 1
+        ;;
+    esac
+    sleep 1
+  done
+  log "run $run: the broker never granted the canary's subscription ($refused refusals)"
+  return 1
+}
+
 # The broker's plugin manager lines (pf4j and BifroMQ's plugin.manager log to logs/plugin.log) and its
 # standard output, where the root logger, and so bifromq-otel's own logger, writes.
 plugin_log() { docker exec "$broker" sh -c 'cat logs/plugin.log logs/info.log 2>/dev/null' || true; }
@@ -204,7 +233,7 @@ for line in text.splitlines():
 minus() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.1f", a - b }'; }
 
 # start_broker <run> <plugins folder> [docker run options...]: a fresh broker, waited on through
-# bifromq-k8s's /ready and then a first accepted login (the broker's own warm-up).
+# bifromq-k8s's /ready, then a first accepted login, then a first granted subscription.
 start_broker() {
   local run=$1 plugins=$2
   shift 2
@@ -223,7 +252,8 @@ start_broker() {
     "$broker_image" >/dev/null
   wait_until 180 is_ready || { log "run $run: bifromq-k8s never became ready"; return 1; }
   wait_until 120 canary_ok || { log "run $run: the broker never accepted the canary's login"; return 1; }
-  log "run $run: broker ready and accepting logins"
+  wait_subscriptions "$run" || return 1
+  log "run $run: broker ready"
 }
 
 save_logs() {
@@ -232,6 +262,8 @@ save_logs() {
   docker logs -t "$broker" >"$work/logs/$run-broker-stdout.log" 2>&1 || true
   docker exec "$broker" sh -c 'cat logs/plugin.log logs/info.log logs/warn.log logs/error.log' \
     >"$work/logs/$run-broker-files.log" 2>/dev/null || true
+  # The broker's stores: when each began to serve.
+  docker exec "$broker" sh -c 'tail -n +1 logs/basekv/*.log' >"$work/logs/$run-broker-stores.log" 2>/dev/null || true
   page >"$work/logs/$run-page.txt"
   docker logs -t "$sub" >"$work/logs/$run-subscriber.log" 2>&1 || true
 }

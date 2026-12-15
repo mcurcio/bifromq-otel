@@ -15,7 +15,7 @@ livetest/run.sh clean                                   # remove them
 
 Needs Docker Engine 28 or later (image mounts), `python3`, `curl` and `awk` on the host. Results go to
 `livetest/.work/results.txt` (each check as PASS or FAIL, with its evidence) and logs to
-`livetest/.work/logs/` (the broker's output and log files, the page, the subscriber, per run);
+`livetest/.work/logs/` (the broker's output, log files and store logs, the page, the subscriber, per run);
 `LIVETEST_DIR` moves both. The service-account token the broker uses is deleted when the run ends
 (unless `KEEP=1`). The exit status is 0 only when every check passes.
 
@@ -36,7 +36,10 @@ image mounted over the latter. It hides the demo plugin the broker's image ships
 
 ## What each run checks
 
-The broker starts three times, with the same logins and the same checks on them:
+The broker starts three times, with the same logins and the same checks on them. A run begins once the
+broker accepts a login and grants a subscription: a fresh broker can accept logins for many seconds
+before it can route a subscription. The test waits only on the answer that means "not ready" (MQTT 5 code
+128); any other refusal fails the run.
 
 - **A, without bifromq-otel**: the baseline. A right password is admitted; a wrong one and an unknown
   login are refused (MQTT 3.1.1 and 5); a publish reaches a subscriber.
@@ -56,7 +59,7 @@ recorded, not judged.
 
 | Line | What it is | How steady |
 |---|---|---|
-| `plugin_classes_metaspace_mb` | metaspace held by the plugins' own class loaders | the same on every run: use this one for the plugin's cost |
+| `plugin_classes_metaspace_mb` | metaspace held by the class loaders of both plugins | moves between runs: it counts bifromq-k8s's classes too, and how many of those are loaded varies. For bifromq-otel's own, read the smaller of the two `BifroMQPluginClassLoader` lines in run B's evidence (its sixth number, in 8-byte words) |
 | `metaspace_used_mb` | the whole JVM's metaspace, the JDK classes the page uses included | also moves with whatever else the broker loaded |
 | `heap_used_mb` | the whole JVM's heap | moves by a few MB, about as much as the difference itself |
 
