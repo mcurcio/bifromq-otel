@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
   bifromq-otel: one shaded pf4j jar (target/bifromq-otel.jar) holding one BifroMQ event collector
-  that counts broker activity with the OpenTelemetry SDK and serves it through a standard OTel
-  metrics exporter (a Prometheus page by default, or OTLP). Built and tested inside the
+  that counts broker activity with the OpenTelemetry SDK and serves it on a Prometheus page of its
+  own (the default) or sends it with OpenTelemetry's OTLP exporter. Built and tested inside the
   multi-stage Dockerfile beside this file (no host toolchain needed).
 
   The version is never committed: a build is handed it as -Drevision=<version> (the Dockerfile's

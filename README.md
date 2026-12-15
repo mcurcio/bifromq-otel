@@ -6,7 +6,8 @@ Prometheus metrics page (the default) or sends them over OTLP.
 
 BifroMQ ships no metrics exporter of its own. bifromq-otel listens to the broker's event stream
 (the `IEventCollector` extension point, the only edge it has into the broker) and keeps counters
-in memory; the standard OpenTelemetry exporter publishes them on its own thread.
+in memory. Publishing them happens on other threads: the plugin serves the Prometheus page itself, from
+what OpenTelemetry collects, and OpenTelemetry's own exporter sends OTLP.
 
 It counts one thing so far: messages published per login.
 
@@ -118,6 +119,9 @@ scrape_configs:
 
 Each broker counts only what it handled, and from zero after a restart. In a cluster, scrape every
 broker and add them up: `sum by (user) (rate(bifromq_published_messages_total[5m]))`.
+
+`/metrics` is the only path. OpenTelemetry's own page also has `/-/healthy`; here a probe on it gets a
+404 and fails, so point a probe at `/metrics`.
 
 The page answers in the text, OpenMetrics and protobuf formats, with gzip on request, always with every
 metric. An answer is at most a second old: requests that come faster share one. A request gets 10 s, then

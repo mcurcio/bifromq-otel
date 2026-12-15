@@ -3,8 +3,8 @@
 How bifromq-otel is built, what each class promises, and which test holds each promise. The README
 says how to use the plugin; this page is for changing it.
 
-The plugin counts what BifroMQ reports on its event stream and hands the numbers to an OpenTelemetry
-exporter. It runs inside the broker's JVM, so one idea shapes everything below: **a fault in the plugin
+The plugin counts what BifroMQ reports on its event stream with the OpenTelemetry SDK, then serves the
+numbers on its own Prometheus page or hands them to OpenTelemetry's OTLP exporter. It runs inside the broker's JVM, so one idea shapes everything below: **a fault in the plugin
 must not become the broker's.**
 
 ## Classes
@@ -70,13 +70,17 @@ while it flushes, so it runs on a daemon thread and close waits for that thread 
 ## Settings
 
 Only OpenTelemetry's standard ones; the plugin adds none. `OtelSdk.defaults()` sits below the environment
-and `OtelSdk.forced()` above it, and they are the only places where the plugin departs from
-OpenTelemetry's own defaults. `OTEL_SDK_DISABLED=true` is OpenTelemetry's own switch: its SDK then records
+and `OtelSdk.forced()` above it, and they are the only places where the plugin changes the value of a
+setting. A default also applies when its variable is empty. `OTEL_SDK_DISABLED=true` is OpenTelemetry's own switch: its SDK then records
 nothing and opens no port, and the plugin has no branch for it.
 
 Autoconfigure starts OpenTelemetry's own Prometheus page, which checks the settings. While the plugin
 starts, `OtelSdk` stops that page and puts a `MetricsPage` on the same address. The content is still
 OpenTelemetry's: its reader collects and converts the metrics, and the Prometheus client writes them.
+
+So the plugin departs from OpenTelemetry in four ways: those defaults and forced values, the page it serves
+itself (`/metrics` only), the SDK logger it turns off, and the parts it does not bundle (OTLP over gRPC, and
+the configuration files of `OTEL_CONFIG_FILE`, which leave the plugin inert).
 
 ## The jar and the image
 
