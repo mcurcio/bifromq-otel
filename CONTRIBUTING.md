@@ -47,9 +47,9 @@ lives only in the tag.
 | `build(deps):` (a dependency the jar bundles) | patch |
 | `docs:`, `test:`, `ci:`, `chore:`, `refactor:` | none |
 
-A squash merge can take the pull request's title as the first line, so write the title as a Conventional
-Commit too. Its body keeps the message of every commit on the branch, so a `BREAKING CHANGE:` footer in
-any of them makes the release major. Renaming a metric or an attribute breaks the dashboards that read it: it is
+Pull requests are merged with a merge commit, which keeps every commit of the branch. So write each commit as
+a Conventional Commit: the highest type among them decides the release, and a `BREAKING CHANGE:` footer in
+any of them makes it major. The pull request's title decides nothing. Renaming a metric or an attribute breaks the dashboards that read it: it is
 a breaking change.
 
 ### The first release
